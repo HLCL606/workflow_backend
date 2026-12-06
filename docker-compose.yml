@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:18
+    container_name: workflow-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: workflow
+      POSTGRES_PASSWORD: workflow
+      POSTGRES_DB: workflow_dev
+      TZ: Asia/Shanghai
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U workflow -d workflow_dev"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  pgdata:
