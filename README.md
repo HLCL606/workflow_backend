@@ -1,132 +1,177 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# workflow_backend
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+Workflow 项目的后端 API，基于 NestJS 12 + Prisma 7 + PostgreSQL 18。
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+前端在平级目录 `../workflow_frontend`（Next.js，端口 3000），本项目监听 **3001**。
 
-## Description
+## 技术栈
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+| 项 | 版本 / 选择 | 说明 |
+|---|---|---|
+| NestJS | 12.x，**CommonJS** | 不用 ESM，生态兼容性更好 |
+| Prisma | 7.10.x | CLI 与 `@prisma/client` 必须同版本 |
+| 数据库 | PostgreSQL 18.7（本机安装） | `D:\PostgreSQL\18`，服务名 `postgresql-x64-18` |
+| 包管理 | pnpm 12 | 原生模块构建脚本需在 `pnpm-workspace.yaml` 里放行 |
+| Node | 22.22 | Prisma 7 与 ESM 依赖都要求 20.19+ / 22.12+ |
 
-## Project setup
+## 目录结构
 
-```bash
-$ pnpm install
+```
+workflow_backend/
+├── prisma/                              ← Prisma CLI 的目录，工具读，不是运行时代码
+│   ├── schema.prisma                    ← 数据模型的唯一真源
+│   └── migrations/
+│       └── 20261130155623_init/
+│           └── migration.sql            ← 建表 SQL，迁移历史
+│
+├── src/                                 ← 应用源码，编译进 dist
+│   ├── main.ts                          ← 启动入口：路由前缀 / CORS / 全局校验 / 端口
+│   ├── app.module.ts                    ← 根模块，装配所有子模块
+│   ├── app.controller.ts                ← 根路由（自己写，非自动生成）
+│   ├── app.service.ts
+│   ├── app.controller.spec.ts
+│   │
+│   ├── prisma/                          ← Nest 侧的数据访问封装
+│   │   ├── prisma.service.ts            ← 继承 PrismaClient，注入 PrismaPg adapter
+│   │   └── prisma.module.ts             ← @Global()，一次注册全局可用
+│   │
+│   ├── projects/                        ← 业务模块（示例资源，可照此新增模块）
+│   │   ├── projects.module.ts
+│   │   ├── projects.controller.ts        ← 路由 /api/projects
+│   │   ├── projects.service.ts          ← 业务逻辑，调用 this.prisma.project.*
+│   │   ├── dto/
+│   │   │   ├── create-project.dto.ts     ← 请求体结构与校验规则
+│   │   │   └── update-project.dto.ts     ← PartialType(CreateProjectDto)
+│   │   └── entities/
+│   │       └── project.entity.ts        ← 脚手架残留，当前未使用
+│   │
+│   └── generated/
+│       └── prisma/                      ← prisma generate 产物，禁止手改
+│           ├── client.ts                ← 从这里 import PrismaClient / Project 类型
+│           ├── models.ts
+│           ├── models/Project.ts
+│           └── internal/
+│
+├── test/                                ← e2e 测试（jest + supertest）
+│
+├── prisma7.config.ts                    ← Prisma 7 配置：schema 路径、迁移目录、连接串
+├── nest-cli.json                        ← 编译配置（deleteOutDir: true）
+├── tsconfig.json                        ← 编辑器用的全量类型检查
+├── tsconfig.build.json                  ← 构建时只编译 src
+├── .env                                 ← DATABASE_URL，不进版本库
+├── docker-compose.yml                   ← 备用的容器化数据库，当前未启用
+├── pnpm-workspace.yaml                  ← 含 allowBuilds，放行原生模块构建脚本
+├── .agents/  .claude/  .windsurf/       ← 各类工具自动生成的说明文件，不影响运行
+└── README.md
 ```
 
-## Compile and run the project
+### 三个最容易混淆的地方
 
-```bash
-# development
-$ pnpm run start
+**1. 为什么有两个 `prisma` 目录？**
 
-# watch mode
-$ pnpm run start:dev
+它们的主人和用途完全不同，只是名字撞了：
 
-# production mode
-$ pnpm run start:prod
+| 路径 | 属于谁 | 放什么 | 是否进 `dist` |
+|---|---|---|---|
+| `prisma/` | Prisma CLI 这个命令行工具 | `schema.prisma`、`migrations/` | 否 |
+| `src/prisma/` | 你的 Nest 应用 | `PrismaService`、`PrismaModule` | 是 |
+
+`schema.prisma` **不能**放进 `src/prisma/`：`generator.output` 的路径是相对 schema 文件计算的，挪进去会算成 `src/src/generated/prisma`。
+
+**2. 为什么生成的客户端在 `src/generated` 而不在根目录？**
+
+`tsconfig.build.json` 只编译 `src`，生成物放在外面会被构建漏掉，运行时报"找不到模块"。所以 `schema.prisma` 里写的是：
+
+```prisma
+output = "../src/generated/prisma"
 ```
 
-## Run tests
+**3. 为什么 import 路径不是 `@prisma/client`？**
 
-```bash
-# unit tests
-$ pnpm run test
+Prisma 7 的新 generator 把客户端生成到你指定目录，不再往 `@prisma/client` 包里塞代码。所以正确写法是：
 
-# e2e tests
-$ pnpm run test:e2e
-
-# test coverage
-$ pnpm run test:cov
+```ts
+import { PrismaService } from '../prisma/prisma.service';
+import type { Project } from '../generated/prisma/client';   // ← 不是 @prisma/client
 ```
 
-## Deployment
+## 启动顺序
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+顺序不能颠倒，反了会看到 `ECONNREFUSED`，容易怀疑配置写错。
 
 ```bash
-$ pnpm install -g @nestjs/mau
-$ mau deploy
+# 1. 确认 PostgreSQL 服务在跑（Windows 服务，开机自启）
+netstat -ano | findstr :5432
+
+# 2. 安装依赖
+pnpm install
+
+# 3. 配置 .env（已有则跳过）
+#    DATABASE_URL="postgresql://postgres:密码@localhost:5432/workflow_dev?schema=public"
+#    PORT=3001
+
+# 4. 应用迁移，建表
+pnpm exec prisma migrate dev
+
+# 5. 启动
+pnpm start:dev
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+启动成功后访问 `http://localhost:3001/api/projects`，返回 `[]` 即正常。
 
-## Observability
+## 一次请求的完整链路
 
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
+以 `GET /api/projects` 为例，文件按顺序参与：
 
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-To add it to this project, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
-
-```bash
-$ npx @nestjs/observe link
+```
+浏览器 / curl
+   │
+   ├─ main.ts               全局前缀 /api、ValidationPipe、CORS、监听 3001
+   │
+   ├─ app.module.ts         imports: [PrismaModule, ProjectsModule]
+   │
+   ├─ projects.controller.ts   @Controller('projects') + @Get()
+   │
+   ├─ projects.service.ts      findAll() → this.prisma.project.findMany()
+   │
+   ├─ prisma.service.ts        继承生成的 PrismaClient，持有一个连接池
+   │
+   └─ Prisma → 生成 SQL → TCP 5432 → PostgreSQL → 结果转成 TS 对象原路返回
 ```
 
-It installs `@nestjs/observe`, wires it into `AppModule` and `main.ts`, and writes the app key and secret into `.env`, which every `nest start` script (`start`, `start:dev`, `start:debug`) then loads. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
+三层职责一句话概括：
 
-Or do it by hand:
+- **controller** 只负责"哪个 URL、什么方法、拿什么参数、返回什么状态码"
+- **service** 放业务规则和数据库调用
+- **prisma** 负责把对象操作翻译成 SQL，不用手写 SQL 字符串
 
-```bash
-$ pnpm install @nestjs/observe
-```
+## 常用命令
 
-Then follow the [setup guide](https://docs.nestjs.com/observability/sdk) - it takes a single import and an app key.
+| 操作 | 命令 |
+|---|---|
+| 开发启动（watch） | `pnpm start:dev` |
+| 生产构建 | `pnpm build` |
+| 运行构建产物 | `pnpm start:prod` |
+| 单元测试 / e2e | `pnpm test` / `pnpm test:e2e` |
+| 改完模型后生成迁移 | `pnpm exec prisma migrate dev --name 描述` |
+| 只刷新类型客户端 | `pnpm exec prisma generate` |
+| 查看/编辑数据（浏览器） | `pnpm exec prisma studio` |
+| 直接查表（命令行） | `psql -U postgres -d workflow_dev` |
+| 重置数据库（会清空数据） | `pnpm exec prisma migrate reset --force` |
 
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
+## 当前进度
 
-## Resources
+- [x] Nest 项目骨架、全局配置（前缀 / CORS / 校验 / 3001 端口）
+- [x] Prisma 接入：`PrismaService` + `@Global` 模块 + driver adapter
+- [x] `Project` 模型与初始迁移
+- [x] projects 的 CRUD 接口（接 Prisma，含 404 处理）
+- [ ] 注册 / 登录 / JWT 鉴权（未开始）
+- [ ] User 模型（未建）
 
-Check out a few resources that may come in handy when working with NestJS:
+## 补充说明
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+**数据库为什么是本机而不是容器。** 项目里留了 `docker-compose.yml`，但当前用的是本机安装的 PostgreSQL。两者不要同时启动，否则 5432 端口冲突。想切回容器：停掉 Windows 服务 → `docker compose up -d`。
 
-## Support
+**`.env` 不进 git。** 里面是数据库密码。`prisma7.config.ts` 通过 `process.env.DATABASE_URL` 读它，`PrismaService` 启动时也会加载。
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+**生成物不要手改。** `src/generated/prisma/` 每次 `prisma generate` 都会覆盖，要改就改 `schema.prisma` 再重新生成。
