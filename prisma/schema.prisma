@@ -12,3 +12,14 @@ model Project {
   name      String
   createdAt DateTime @default(now())
 }
+
+// 注册用户。对应 PrismaClient 上的 prisma.user
+model User {
+  id        Int      @id @default(autoincrement())
+  // @unique 有两个作用：一是注册查重的最后一道防线（并发时靠它挡住重复），
+  // 二是让 findUnique 能按 username 查。去掉它，users.service 的 findOne 会编译不过。
+  username  String   @unique
+  // 存的是 "盐:哈希"，不是明文，由 auth.service 的 hashPassword 生成
+  password  String
+  createdAt DateTime @default(now())
+}
