@@ -1,10 +1,4 @@
-
-import {
-  CanActivate,
-  ExecutionContext,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { Request } from 'express';
@@ -23,15 +17,17 @@ import { IS_PUBLIC_KEY } from './public.decorator';
 export class JwtAuthGuard implements CanActivate {
   // JwtService 来自 AuthModule 里那个 JwtModule。
   // 注册时开了 global: true，所以任何模块都能直接注入，不用再 import JwtModule。
-  constructor(private readonly jwtService: JwtService, private readonly reflector: Reflector) {}
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly reflector: Reflector,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-
-      const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
-    context.getHandler(),
-    context.getClass(),
-  ]);
-  if (isPublic) return true;
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (isPublic) return true;
 
     // ExecutionContext 是 Nest 对"这次执行"的抽象，HTTP / WebSocket / gRPC 都能进来，
     // switchToHttp() 才是取出这几种里属于 HTTP 的 req 和 res

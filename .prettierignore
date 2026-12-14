@@ -1,0 +1,14 @@
+# 依赖与构建产物
+node_modules
+dist
+coverage
+
+# Prisma 生成的 client，几千行机器代码，格式化只会拖慢保存
+src/generated
+
+# 锁文件与迁移 SQL 由工具生成，不手改
+pnpm-lock.yaml
+prisma/migrations
+
+# 编辑器配置里带注释（JSONC），Prettier 的 JSON 解析器会报错
+.vscode

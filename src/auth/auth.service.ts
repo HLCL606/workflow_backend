@@ -1,9 +1,5 @@
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
-import {
-  randomBytes,
-  scrypt as scryptCallback,
-  timingSafeEqual,
-} from 'node:crypto';
+import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { UsersService } from '../users/users.service.js';
 import { RegisterDto } from './dto/register.dto.js';
@@ -36,10 +32,7 @@ async function hashPassword(password: string): Promise<string> {
  * 校验明文密码是否匹配库里存的 "盐:哈希"。
  * 注意比的是哈希，不是明文，所以库泄漏也拿不到原始密码。
  */
-async function verifyPassword(
-  password: string,
-  stored: string,
-): Promise<boolean> {
+async function verifyPassword(password: string, stored: string): Promise<boolean> {
   // 存进去时用冒号拼的，取出来按同样的规则切开
   const [salt, key] = stored.split(':');
   if (!salt || !key) {
@@ -62,15 +55,15 @@ async function verifyPassword(
 export class AuthService {
   constructor(
     private usersService: UsersService,
-    private jwtService: JwtService
+    private jwtService: JwtService,
   ) {}
 
   /**
-   * 账号密码登录 => 判断是否有当前账号 => 
+   * 账号密码登录 => 判断是否有当前账号 =>
    * TODO: 生成 JWT 并返回，payload 放 user.id
    */
   async login(dto: LoginDto) {
-    const user = await this.validateUser(dto.username, dto.password)
+    const user = await this.validateUser(dto.username, dto.password);
     if (!user) throw new UnauthorizedException();
     const payload = { sub: user.id, username: user.username };
     return {

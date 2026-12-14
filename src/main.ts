@@ -5,7 +5,7 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
-  
+
   // swagger 配置
   const config = new DocumentBuilder()
     .setTitle('WorkFlow Backend')
