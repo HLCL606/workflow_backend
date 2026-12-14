@@ -66,10 +66,7 @@ export class AuthService {
         createdAt: user.createdAt.toISOString(),
       };
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw new ConflictException('该邮箱已被注册');
       }
       throw error;
@@ -85,11 +82,11 @@ export class AuthService {
         status: 'ACTIVE',
       },
     });
-  
+
     if (!user) {
       throw new UnauthorizedException('未登录或令牌无效');
     }
-  
+
     return {
       id: user.id,
       email: user.email,

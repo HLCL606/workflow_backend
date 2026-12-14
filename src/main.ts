@@ -14,7 +14,6 @@ async function bootstrap() {
       .setVersion('0.1')
       .addBearerAuth() // Swagger 右上角可填 token；需在 DocumentBuilder 里 addBearerAuth（见下）
       .build();
-      
 
     // 用工厂函数：第一次访问文档时才生成，启动更快
     const documentFactory = () => SwaggerModule.createDocument(app, config);
