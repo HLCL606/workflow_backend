@@ -49,6 +49,9 @@ lerna-debug.log*
 /src/generated
 
 
+# Local learning notes
+/notes
+
 # temp directory
 .temp
 .tmp
