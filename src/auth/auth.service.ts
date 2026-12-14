@@ -1,4 +1,4 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import {
   randomBytes,
   scrypt as scryptCallback,
@@ -7,6 +7,8 @@ import {
 import { promisify } from 'node:util';
 import { UsersService } from '../users/users.service.js';
 import { RegisterDto } from './dto/register.dto.js';
+import { LoginDto } from './dto/login.dto.js';
+import { JwtService } from '@nestjs/jwt';
 
 // node:crypto 里的 scrypt 是回调风格的 (err, result) => {}。
 // promisify 把它包成返回 Promise 的函数，这样下面才能用 await。
@@ -58,7 +60,23 @@ async function verifyPassword(
 
 @Injectable()
 export class AuthService {
-  constructor(private usersService: UsersService) {}
+  constructor(
+    private usersService: UsersService,
+    private jwtService: JwtService
+  ) {}
+
+  /**
+   * 账号密码登录 => 判断是否有当前账号 => 
+   * TODO: 生成 JWT 并返回，payload 放 user.id
+   */
+  async login(dto: LoginDto) {
+    const user = await this.validateUser(dto.username, dto.password)
+    if (!user) throw new UnauthorizedException();
+    const payload = { sub: user.id, username: user.username };
+    return {
+      access_token: await this.jwtService.signAsync(payload),
+    };
+  }
 
   /**
    * 注册：查重 → 哈希密码 → 落库 → 返回脱敏结果。
@@ -90,7 +108,10 @@ export class AuthService {
 
   /**
    * 给 LocalStrategy 用的身份校验：只验证"你是谁"，不负责发凭证（token）。
-   * 返回 null 表示校验失败，strategy 拿到 null 会抛 401。
+   * 返回 null 表示校验失败。
+   *
+   * TODO: 用户不存在时也跑一次哈希校验，避免响应时间泄漏用户名是否存在
+   * TODO: 返回类型 any 改成明确类型
    */
   async validateUser(username: string, pass: string): Promise<any> {
     const user = await this.usersService.findOne(username);
