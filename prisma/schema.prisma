@@ -8,9 +8,29 @@ datasource db {
   provider = "postgresql"
 }
 
-// 在这里添加模型，例如：
-// model User {
-//   id        String   @id @default(cuid())
-//   email     String   @unique
-//   createdAt DateTime @default(now())
-// }
+enum UserStatus {
+  ACTIVE
+  DISABLED
+  PENDING_VERIFICATION
+}
+enum UserRole {
+  USER
+  ADMIN
+}
+
+model User {
+  id              String     @id @default(uuid())
+  email           String     @unique
+  passwordHash    String
+  displayName     String?
+  status          UserStatus @default(ACTIVE)
+  role            UserRole   @default(USER)
+  emailVerifiedAt DateTime?
+  lastLoginAt     DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+  deletedAt       DateTime?
+  @@index([status])
+  @@index([deletedAt])
+  @@map("users")
+}
