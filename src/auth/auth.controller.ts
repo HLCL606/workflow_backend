@@ -2,6 +2,7 @@ import { Body, Controller, Post } from '@nestjs/common';
 import { AuthService } from './auth.service.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { LoginDto } from './dto/login.dto.js';
+import { Public } from './public.decorator.js';
 
 /**
  * 控制器只做 HTTP 层的翻译：把请求体变成函数入参，把返回值变成 JSON。
@@ -23,11 +24,13 @@ export class AuthController {
    *
    * 这里没有 return 状态码，Nest 会自动序列化返回值并给 POST 默认的 201。
    */
+  @Public()
   @Post('register')
   register(@Body() dto: RegisterDto) {
     return this.authService.register(dto);
   }
 
+  @Public()
   @Post('login')
   login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
