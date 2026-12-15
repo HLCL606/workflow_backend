@@ -1,9 +1,4 @@
-import {
-  CanActivate,
-  ExecutionContext,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
@@ -39,9 +34,7 @@ export class JwtAuthGuard implements CanActivate {
 
     try {
       const payload = this.jwt.verify<{ sub: string; email?: string }>(token);
-      (
-        request as Request & { user?: { userId: string; email?: string } }
-      ).user = {
+      (request as Request & { user?: { userId: string; email?: string } }).user = {
         userId: payload.sub,
         email: payload.email,
       };

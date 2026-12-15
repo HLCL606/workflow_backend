@@ -16,9 +16,7 @@ describe('AuthService', () => {
   });
 
   it('login 缺 password → BadRequestException', () => {
-    expect(() => service.login('demo@example.com', '  ')).toThrow(
-      BadRequestException,
-    );
+    expect(() => service.login('demo@example.com', '  ')).toThrow(BadRequestException);
   });
 
   it('register 缺 email → BadRequestException', () => {

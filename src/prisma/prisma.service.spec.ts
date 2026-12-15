@@ -6,8 +6,7 @@ describe('PrismaService', () => {
 
   beforeEach(() => {
     process.env.DATABASE_URL =
-      originalUrl ??
-      'postgresql://workflow:workflow123@localhost:5432/workflow_db?schema=public';
+      originalUrl ?? 'postgresql://workflow:workflow123@localhost:5432/workflow_db?schema=public';
   });
 
   afterEach(() => {
