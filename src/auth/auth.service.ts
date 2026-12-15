@@ -8,6 +8,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import * as bcrypt from 'bcrypt';
 import { JwtService } from '@nestjs/jwt';
+import { createHash, randomBytes } from 'node:crypto';
 
 @Injectable()
 export class AuthService {
@@ -33,20 +34,17 @@ export class AuthService {
       throw new UnauthorizedException('账号或密码错误');
     }
 
-    const accessToken = this.jwt.sign({
-      sub: user.id,
-      email: user.email,
-    });
-
+    const tokens = await this.issueTokens(user); // 生成给前端的 accessToken 和 refreshToken
     await this.prisma.user.update({
       where: { id: user.id },
       data: { lastLoginAt: new Date() },
-    }); // 更新最后登录时间
-
+    });
+    // 更新最后登录时间
     return {
-      accessToken: accessToken,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
       user: { email: user.email },
-    };
+    }; // 返回给前端的 accessToken 和 refreshToken 和 user
   }
 
   /** 注册 */
@@ -71,6 +69,46 @@ export class AuthService {
       }
       throw error;
     }
+  }
+
+  /** 刷新令牌（明文来自 HttpOnly Cookie） */
+  async refresh(refreshToken: string | undefined) {
+    if (!refreshToken?.trim()) {
+      throw new UnauthorizedException('未登录或 refresh 已失效');
+    }
+
+    const tokenHash = this.hashToken(refreshToken.trim());
+
+    const existing = await this.prisma.refreshToken.findUnique({
+      where: { tokenHash },
+      include: { user: true },
+    });
+
+    if (
+      !existing ||
+      existing.revokedAt ||
+      existing.expiresAt.getTime() < Date.now() ||
+      existing.user.deletedAt ||
+      existing.user.status !== 'ACTIVE'
+    ) {
+      throw new UnauthorizedException('refreshToken 无效或已过期');
+    }
+
+    await this.prisma.refreshToken.update({
+      where: { id: existing.id },
+      data: { revokedAt: new Date() },
+    });
+
+    const tokens = await this.issueTokens({
+      id: existing.user.id,
+      email: existing.user.email,
+    });
+
+    return {
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      user: { email: existing.user.email },
+    };
   }
 
   /** 获取当前用户信息 */
@@ -98,14 +136,23 @@ export class AuthService {
     };
   }
 
-  /** 退出登录 */
-  logout(email: string) {
-    if (!email?.trim()) {
-      throw new BadRequestException('email 不能为空');
+  /** 退出登录（明文来自 Cookie；没有也当成功，防枚举） */
+  async logout(refreshToken: string | undefined) {
+    if (refreshToken?.trim()) {
+      const tokenHash = this.hashToken(refreshToken.trim());
+      const existing = await this.prisma.refreshToken.findUnique({
+        where: { tokenHash },
+      });
+
+      if (existing && !existing.revokedAt) {
+        await this.prisma.refreshToken.update({
+          where: { id: existing.id },
+          data: { revokedAt: new Date() },
+        });
+      }
     }
-    return {
-      message: `退出登录成功：${email}`,
-    };
+
+    return { message: '退出登录成功' };
   }
 
   /**
@@ -128,5 +175,39 @@ export class AuthService {
     if (password.trim().length < 8) {
       throw new BadRequestException('password 至少 8 位');
     }
+  }
+
+  /** 生成给前端的 refresh 明文 */
+  private generateRefreshToken(): string {
+    return randomBytes(32).toString('base64url');
+    //32 字节随机 → base64url 字符串，给前端
+  }
+
+  /** 入库用的哈希 */
+  private hashToken(token: string): string {
+    return createHash('sha256').update(token).digest('hex');
+    // 哈希 → hex 字符串，给 DB
+  }
+
+  private async issueTokens(user: { id: string; email: string }) {
+    const accessToken = this.jwt.sign({
+      sub: user.id,
+      email: user.email,
+    });
+    // 签名 → accessToken，给前端
+
+    const refreshToken = this.generateRefreshToken(); // 生成给前端的 refresh 明文
+    const tokenHash = this.hashToken(refreshToken); // 入库用的哈希
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 天
+
+    await this.prisma.refreshToken.create({
+      data: {
+        userId: user.id,
+        tokenHash, // 入库用的哈希
+        expiresAt, // 7 天
+      },
+    }); // 入库
+
+    return { accessToken, refreshToken }; // 返回给前端的 accessToken 和 refreshToken
   }
 }

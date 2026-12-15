@@ -1,10 +1,20 @@
 import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+
+  // 解析 Cookie（refresh 存在 HttpOnly Cookie 里）
+  app.use(cookieParser());
+
+  // 以后前端跨域带 Cookie 时需要 credentials；学习本机可先 origin: true
+  app.enableCors({
+    origin: true,
+    credentials: true,
+  });
 
   // 开发环境才挂文档：生产环境别把接口清单公开出去
   if (process.env.NODE_ENV !== 'production') {
