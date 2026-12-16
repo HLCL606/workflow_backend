@@ -19,7 +19,7 @@ import { AuthService } from './auth.service.js';
         }
         return {
           secret,
-          signOptions: { expiresIn: '1h' },
+          signOptions: { expiresIn: '15m' },
         };
       },
     }),

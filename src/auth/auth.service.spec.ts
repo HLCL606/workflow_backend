@@ -1,25 +1,31 @@
 import { BadRequestException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { AuthService } from './auth.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 describe('AuthService', () => {
-  const service = new AuthService(new PrismaService());
+  const prisma = {
+    user: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+    refreshToken: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+  } as unknown as PrismaService;
+  const jwt = { sign: vi.fn().mockReturnValue('test-access') } as unknown as JwtService;
+  const service = new AuthService(prisma, jwt);
 
-  it('login 正常返回假 token', () => {
-    const result = service.login('demo@example.com', '123456');
-    expect(result.accessToken).toBe('mock-token-for-learning');
-    expect(result.user.email).toBe('demo@example.com');
+  it('login 缺 email → BadRequestException', async () => {
+    await expect(service.login('', '12345678')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
   });
 
-  it('login 缺 email → BadRequestException', () => {
-    expect(() => service.login('', '123456')).toThrow(BadRequestException);
+  it('login 缺 password → BadRequestException', async () => {
+    await expect(
+      service.login('demo@example.com', '  '),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('login 缺 password → BadRequestException', () => {
-    expect(() => service.login('demo@example.com', '  ')).toThrow(BadRequestException);
-  });
-
-  it('register 缺 email → BadRequestException', () => {
-    expect(() => service.register('', '123456')).toThrow(BadRequestException);
+  it('register 缺 email → BadRequestException', async () => {
+    await expect(service.register('', '12345678')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
   });
 });
