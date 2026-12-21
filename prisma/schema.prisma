@@ -23,6 +23,7 @@ model User {
   email           String     @unique
   passwordHash    String
   displayName     String?
+  avatarKey       String?
   status          UserStatus @default(ACTIVE)
   role            UserRole   @default(USER)
   emailVerifiedAt DateTime?

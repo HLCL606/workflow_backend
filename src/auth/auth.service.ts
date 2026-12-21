@@ -9,12 +9,14 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import * as bcrypt from 'bcrypt';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes } from 'node:crypto';
+import { FilesService } from '../files/files.service.js';
 
 @Injectable()
 export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
+    private readonly files: FilesService,
   ) {}
 
   /** 登录 */
@@ -127,12 +129,13 @@ export class AuthService {
 
     return {
       id: user.id,
-      email: user.email,
-      displayName: user.displayName,
-      role: user.role,
-      status: user.status,
-      lastLoginAt: user.lastLoginAt,
-      createdAt: user.createdAt.toISOString(),
+      avatarReadUrl: await this.files.getAvatarReadUrl(user.avatarKey), // 头像短时可读 URL
+      email: user.email, // 邮箱
+      displayName: user.displayName, // 显示名
+      role: user.role, // 角色
+      status: user.status, // 状态
+      lastLoginAt: user.lastLoginAt, // 最后登录时间
+      createdAt: user.createdAt.toISOString(), // 创建时间
     };
   }
 

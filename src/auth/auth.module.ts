@@ -5,9 +5,10 @@ import { JwtModule } from '@nestjs/jwt';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
-
+import { FilesModule } from '../files/files.module.js';
 @Module({
   imports: [
+    FilesModule, // 导入后，AuthService 才能注入 FilesModule 导出的 FilesService
     JwtModule.registerAsync({
       global: true,
       imports: [ConfigModule],
