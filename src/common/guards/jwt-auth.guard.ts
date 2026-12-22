@@ -3,6 +3,8 @@ import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator.js';
+import { AppException } from '../errors/app.exception.js';
+import { ErrorCode } from '../errors/error-code.js';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
@@ -24,12 +26,12 @@ export class JwtAuthGuard implements CanActivate {
     const auth = request.headers.authorization;
 
     if (!auth?.startsWith('Bearer ')) {
-      throw new UnauthorizedException('未登录或令牌无效');
+      throw new AppException(401, ErrorCode.AUTH_UNAUTHORIZED, '未登录或令牌无效');
     }
 
     const token = auth.slice('Bearer '.length).trim();
     if (!token) {
-      throw new UnauthorizedException('未登录或令牌无效');
+      throw new AppException(401, ErrorCode.AUTH_UNAUTHORIZED, '未登录或令牌无效');
     }
 
     try {
@@ -40,7 +42,7 @@ export class JwtAuthGuard implements CanActivate {
       };
       return true;
     } catch {
-      throw new UnauthorizedException('未登录或令牌无效');
+      throw new AppException(401, ErrorCode.AUTH_UNAUTHORIZED, '未登录或令牌无效');
     }
   }
 }

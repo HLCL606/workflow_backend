@@ -1,20 +1,19 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import * as bcrypt from 'bcrypt';
 import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes } from 'node:crypto';
+import { FilesService } from '../files/files.service.js';
+import { AppException } from '../common/errors/app.exception.js';
+import { ErrorCode } from '../common/errors/error-code.js';
 
 @Injectable()
 export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
+    private readonly files: FilesService,
   ) {}
 
   /** 登录 */
@@ -26,12 +25,12 @@ export class AuthService {
     });
 
     if (!user || user.deletedAt || user.status !== 'ACTIVE') {
-      throw new UnauthorizedException('账号或密码错误');
+      throw new AppException(401, ErrorCode.AUTH_INVALID_CREDENTIALS, '账号或密码错误');
     }
 
     const ok = await bcrypt.compare(password, user.passwordHash);
     if (!ok) {
-      throw new UnauthorizedException('账号或密码错误');
+      throw new AppException(401, ErrorCode.AUTH_INVALID_CREDENTIALS, '账号或密码错误');
     }
 
     const tokens = await this.issueTokens(user); // 生成给前端的 accessToken 和 refreshToken
@@ -65,7 +64,7 @@ export class AuthService {
       };
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        throw new ConflictException('该邮箱已被注册');
+        throw new AppException(409, ErrorCode.AUTH_EMAIL_TAKEN, '该邮箱已被注册');
       }
       throw error;
     }
@@ -74,7 +73,7 @@ export class AuthService {
   /** 刷新令牌（明文来自 HttpOnly Cookie） */
   async refresh(refreshToken: string | undefined) {
     if (!refreshToken?.trim()) {
-      throw new UnauthorizedException('未登录或 refresh 已失效');
+      throw new AppException(401, ErrorCode.AUTH_REFRESH_INVALID, '未登录或 refresh 已失效');
     }
 
     const tokenHash = this.hashToken(refreshToken.trim());
@@ -91,7 +90,7 @@ export class AuthService {
       existing.user.deletedAt ||
       existing.user.status !== 'ACTIVE'
     ) {
-      throw new UnauthorizedException('refreshToken 无效或已过期');
+      throw new AppException(401, ErrorCode.AUTH_REFRESH_INVALID, 'refreshToken 无效或已过期');
     }
 
     await this.prisma.refreshToken.update({
@@ -122,17 +121,18 @@ export class AuthService {
     });
 
     if (!user) {
-      throw new UnauthorizedException('未登录或令牌无效');
+      throw new AppException(401, ErrorCode.AUTH_UNAUTHORIZED, '未登录或令牌无效');
     }
 
     return {
       id: user.id,
-      email: user.email,
-      displayName: user.displayName,
-      role: user.role,
-      status: user.status,
-      lastLoginAt: user.lastLoginAt,
-      createdAt: user.createdAt.toISOString(),
+      avatarReadUrl: await this.files.getAvatarReadUrl(user.avatarKey), // 头像短时可读 URL
+      email: user.email, // 邮箱
+      displayName: user.displayName, // 显示名
+      role: user.role, // 角色
+      status: user.status, // 状态
+      lastLoginAt: user.lastLoginAt, // 最后登录时间
+      createdAt: user.createdAt.toISOString(), // 创建时间
     };
   }
 
@@ -161,19 +161,19 @@ export class AuthService {
    */
   private assertCredentials(email: string, password: string) {
     if (!email?.trim()) {
-      throw new BadRequestException('email 不能为空');
+      throw new AppException(400, ErrorCode.AUTH_EMAIL_INVALID, 'email 不能为空');
     }
     if (!password?.trim()) {
-      throw new BadRequestException('password 不能为空');
+      throw new AppException(400, ErrorCode.AUTH_PASSWORD_INVALID, 'password 不能为空');
     }
 
     const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
     if (!emailOk) {
-      throw new BadRequestException('email 格式不正确');
+      throw new AppException(400, ErrorCode.AUTH_EMAIL_INVALID, 'email 格式不正确');
     }
 
     if (password.trim().length < 8) {
-      throw new BadRequestException('password 至少 8 位');
+      throw new AppException(400, ErrorCode.AUTH_PASSWORD_INVALID, 'password 至少 8 位');
     }
   }
 
