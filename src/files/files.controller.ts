@@ -10,6 +10,12 @@ import { FilesService } from './files.service.js';
 import { AvatarUploadTicketResponseDto } from './dto/avatar-upload-ticket-response.dto.js';
 import { ConfirmAvatarDto } from './dto/confirm-avatar.dto.js';
 import { ConfirmAvatarResponseDto } from './dto/confirm-avatar-response.dto.js';
+import {
+  avatarUploadTicketSchema,
+  confirmAvatarSchema,
+  type AvatarUploadTicketInput,
+  type ConfirmAvatarInput,
+} from './files.schemas.js';
 
 @ApiTags('文件')
 @ApiBearerAuth()
@@ -24,7 +30,7 @@ export class FilesController {
   @ApiUnauthorizedResponse({ description: '未登录或令牌无效' })
   createAvatarUploadTicket(
     @Req() req: { user: { userId: string } },
-    @Body() body?: { contentType?: string },
+    @Body({ schema: avatarUploadTicketSchema }) body: AvatarUploadTicketInput,
   ): AvatarUploadTicketResponseDto {
     return this.files.createAvatarUploadTicket(req.user.userId, body?.contentType ?? '');
   }
@@ -36,7 +42,7 @@ export class FilesController {
   @ApiUnauthorizedResponse({ description: '未登录或令牌无效' })
   confirmAvatar(
     @Req() req: { user: { userId: string } },
-    @Body() body?: ConfirmAvatarDto,
+    @Body({ schema: confirmAvatarSchema }) body: ConfirmAvatarInput,
   ): Promise<ConfirmAvatarResponseDto> {
     return this.files.confirmAvatar(req.user.userId, body?.key ?? '');
   }

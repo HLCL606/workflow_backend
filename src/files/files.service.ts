@@ -3,6 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import OSS from 'ali-oss';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { AppException } from '../common/errors/app.exception.js';
+import { ErrorCode } from '../common/errors/error-code.js';
 
 // 允许上传的图片类型
 const ALLOWED_TYPES = {
@@ -56,7 +58,7 @@ export class FilesService {
     // 获取文件扩展名
     const ext = ALLOWED_TYPES[contentType as AllowedContentType];
     if (!ext) {
-      throw new BadRequestException('只支持 jpeg / png / webp');
+      throw new AppException(400, ErrorCode.FILE_CONTENT_TYPE_INVALID, '只支持 jpeg / png / webp');
     }
 
     const key = `avatars/${userId}/${randomUUID()}.${ext}`; // 头像路径
@@ -104,7 +106,7 @@ export class FilesService {
     );
     // 如果文件名不符合预期，抛出错误
     if (!expected.test(normalizedKey)) {
-      throw new ForbiddenException('无权使用该头像');
+      throw new AppException(403, ErrorCode.FILE_KEY_FORBIDDEN, '无权使用该头像');
     }
 
     try {
@@ -118,14 +120,14 @@ export class FilesService {
       ); // 内容长度
 
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(contentType)) {
-        throw new BadRequestException('头像类型不被允许'); // 抛出错误
+        throw new AppException(400, ErrorCode.FILE_CONTENT_TYPE_INVALID, '头像类型不被允许'); // 抛出错误
       }
       if (contentLength < 1 || contentLength > 2 * 1024 * 1024) {
-        throw new BadRequestException('头像大小不被允许'); // 抛出错误
+        throw new AppException(400, ErrorCode.FILE_OBJECT_INVALID, '头像大小不被允许'); // 抛出错误
       }
     } catch (error) {
-      if (error instanceof BadRequestException) throw error; // 如果错误是 BadRequestException，抛出错误
-      throw new BadRequestException('头像对象不存在或无法读取');
+      if (error instanceof AppException) throw error;
+      throw new AppException(400, ErrorCode.FILE_OBJECT_INVALID, '头像对象不存在或无法读取');
     }
 
     // 更新用户头像

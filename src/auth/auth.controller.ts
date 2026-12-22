@@ -1,12 +1,4 @@
-import {
-  Body,
-  Controller,
-  Get,
-  HttpCode,
-  Post,
-  Req,
-  Res,
-} from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -26,10 +18,12 @@ import { LogoutResponseDto } from './dto/logout-response.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { RegisterResponseDto } from './dto/register-response.dto.js';
 import {
-  clearRefreshCookie,
-  REFRESH_COOKIE_NAME,
-  setRefreshCookie,
-} from './refresh-cookie.js';
+  loginSchema,
+  registerSchema,
+  type LoginInput,
+  type RegisterInput,
+} from './auth.schemas.js';
+import { clearRefreshCookie, REFRESH_COOKIE_NAME, setRefreshCookie } from './refresh-cookie.js';
 
 @ApiTags('认证')
 @Controller('auth')
@@ -45,7 +39,7 @@ export class AuthController {
   @ApiBadRequestResponse({ description: 'email 或 password 为空' })
   @ApiUnauthorizedResponse({ description: '账号或密码错误' })
   async login(
-    @Body() body: LoginDto,
+    @Body({ schema: loginSchema }) body: LoginInput,
     @Res({ passthrough: true }) res: Response,
   ): Promise<LoginResponseDto> {
     const result = await this.authService.login(body.email, body.password);
@@ -64,7 +58,7 @@ export class AuthController {
   @ApiOkResponse({ type: RegisterResponseDto })
   @ApiBadRequestResponse({ description: 'email 或 password 为空' })
   @ApiConflictResponse({ description: '邮箱已被注册' })
-  register(@Body() body: RegisterDto): Promise<RegisterResponseDto> {
+  register(@Body({ schema: registerSchema }) body: RegisterInput): Promise<RegisterResponseDto> {
     return this.authService.register(body.email, body.password);
   }
 
@@ -77,9 +71,7 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<LogoutResponseDto> {
-    const refreshToken = req.cookies?.[REFRESH_COOKIE_NAME] as
-      | string
-      | undefined;
+    const refreshToken = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
     const result = await this.authService.logout(refreshToken);
     clearRefreshCookie(res);
     return result;
@@ -95,9 +87,7 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<LoginResponseDto> {
-    const refreshToken = req.cookies?.[REFRESH_COOKIE_NAME] as
-      | string
-      | undefined;
+    const refreshToken = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
     const result = await this.authService.refresh(refreshToken);
     setRefreshCookie(res, result.refreshToken);
     return {

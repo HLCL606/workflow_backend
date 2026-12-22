@@ -32,7 +32,11 @@ describe('auth smoke (rebuilt db)', () => {
     console.log('login:', login.status, JSON.stringify(login.body));
 
     const token =
-      login.body?.accessToken ?? login.body?.access_token ?? login.body?.token ?? null;
+      login.body?.data?.accessToken ??
+      login.body?.accessToken ??
+      login.body?.access_token ??
+      login.body?.token ??
+      null;
     console.log('token:', token ? `${String(token).slice(0, 20)}...` : '(none)');
 
     const me = await request(server)
