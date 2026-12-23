@@ -33,6 +33,8 @@ export class AuthService {
       throw new AppException(401, ErrorCode.AUTH_INVALID_CREDENTIALS, '账号或密码错误');
     }
 
+    await this.ensurePersonalWorkspace(user.id); //确保用户有个人空间
+
     const tokens = await this.issueTokens(user); // 生成给前端的 accessToken 和 refreshToken
     await this.prisma.user.update({
       where: { id: user.id },
@@ -50,13 +52,38 @@ export class AuthService {
   async register(email: string, password: string) {
     this.assertCredentials(email, password);
 
+    const passwordHash = await bcrypt.hash(password, 10);
+    //先算哈希。哈希慢，放在事务外，避免占着数据库连接。
+
     try {
-      const user = await this.prisma.user.create({
-        data: {
-          email,
-          passwordHash: await bcrypt.hash(password, 10),
-        },
+      const user = await this.prisma.$transaction(async (tx) => {
+        //开启事务。外层 try-catch 可以捕获事务内的异常，回滚事务。
+
+        const created = await tx.user.create({
+          //在事务里创建用户。这里必须用 tx，不能再用 this.prisma。
+          data: {
+            email,
+            passwordHash,
+          },
+        });
+
+        await tx.workspace.create({
+          //创建个人空间，ownerId 指向刚注册的用户
+          data: {
+            name: '个人空间',
+            ownerId: created.id,
+            members: {
+              //Prisma 嵌套写入。创建空间的同时，插入一条成员记录
+              create: {
+                userId: created.id,
+                role: 'OWNER',
+              },
+            },
+          },
+        });
+        return created;
       });
+      //事务结束。用户创建成功，返回给前端。
       return {
         id: user.id,
         email: user.email,
@@ -209,5 +236,34 @@ export class AuthService {
     }); // 入库
 
     return { accessToken, refreshToken }; // 返回给前端的 accessToken 和 refreshToken
+  }
+
+  /** 确保用户有个人空间 */
+  private async ensurePersonalWorkspace(userId: string) {
+    const existing = await this.prisma.workspace.findFirst({
+      where: { ownerId: userId },
+      select: { id: true },
+    });
+    if (existing) return;
+
+    try {
+      await this.prisma.workspace.create({
+        data: {
+          name: '个人空间',
+          ownerId: userId,
+          members: {
+            create: {
+              userId,
+              role: 'OWNER',
+            },
+          },
+        },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        return;
+      }
+      throw error;
+    }
   }
 }

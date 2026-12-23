@@ -1,0 +1,52 @@
+import { Body, Controller, Delete, Get, Param, Patch, Post, Req } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { AppsService } from './apps.service.js';
+import {
+  appIdSchema,
+  createAppSchema,
+  updateAppSchema,
+  type AppId,
+  type CreateAppInput,
+  type UpdateAppInput,
+} from './apps.schemas.js';
+
+@ApiTags('应用')
+@ApiBearerAuth()
+@Controller('apps')
+export class AppsController {
+  constructor(private readonly apps: AppsService) {}
+
+  @Get()
+  @ApiOperation({ summary: '当前用户的应用列表' })
+  list(@Req() req: { user: { userId: string } }) {
+    return this.apps.list(req.user.userId);
+  }
+
+  @Post()
+  @ApiOperation({ summary: '创建应用' })
+  create(
+    @Req() req: { user: { userId: string } },
+    @Body({ schema: createAppSchema }) body: CreateAppInput,
+  ) {
+    return this.apps.create(req.user.userId, body);
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: '修改应用名称或描述' })
+  update(
+    @Req() req: { user: { userId: string } },
+    @Param('id', { schema: appIdSchema }) id: AppId,
+    @Body({ schema: updateAppSchema }) body: UpdateAppInput,
+  ) {
+    return this.apps.update(req.user.userId, id, body);
+  }
+
+  @Delete(':id')
+  @ApiOperation({ summary: '软删除应用' })
+  remove(
+    @Req() req: { user: { userId: string } },
+    @Param('id', { schema: appIdSchema }) id: AppId,
+  ) {
+    return this.apps.remove(req.user.userId, id);
+  }
+}
