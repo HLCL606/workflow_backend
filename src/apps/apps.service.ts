@@ -1,0 +1,114 @@
+import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { AppException } from '../common/errors/app.exception.js';
+import { ErrorCode } from '../common/errors/error-code.js';
+import type { CreateAppInput, UpdateAppInput } from './apps.schemas.js';
+
+@Injectable()
+export class AppsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /** 获取应用列表 */
+  async list(userId: string) {
+    const apps = await this.prisma.app.findMany({
+      where: {
+        deletedAt: null,
+        workspace: {
+          members: { some: { userId } },
+        },
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    return apps.map((app) => this.toResponse(app));
+  }
+
+  /** 创建应用 */
+  async create(userId: string, input: CreateAppInput) {
+    const workspace = await this.prisma.workspace.findFirst({
+      where: { ownerId: userId },
+      select: { id: true },
+    });
+
+    if (!workspace) {
+      throw new AppException(404, ErrorCode.APP_NOT_FOUND, '个人空间不存在');
+    }
+
+    const app = await this.prisma.app.create({
+      data: {
+        workspaceId: workspace.id,
+        name: input.name,
+        description: input.description,
+      },
+    });
+
+    return this.toResponse(app);
+  }
+
+  /** 更新应用 */
+  async update(userId: string, appId: string, input: UpdateAppInput) {
+    await this.assertAppAccess(userId, appId);
+
+    const app = await this.prisma.app.update({
+      where: { id: appId },
+      data: {
+        name: input.name,
+        description: input.description,
+      },
+    });
+
+    return this.toResponse(app);
+  }
+
+  /** 删除应用 */
+  async remove(userId: string, appId: string) {
+    await this.assertAppAccess(userId, appId);
+
+    await this.prisma.app.update({
+      where: { id: appId },
+      data: { deletedAt: new Date() },
+    });
+
+    return { id: appId };
+  }
+
+  /** 断言用户有访问应用的权限 */
+  private async assertAppAccess(userId: string, appId: string) {
+    const app = await this.prisma.app.findFirst({
+      where: {
+        id: appId,
+        deletedAt: null,
+        workspace: {
+          members: { some: { userId } },
+          //some：至少有一个成员。
+          //members：空间成员。
+          //userId：用户 id。
+        },
+      },
+      select: { id: true },
+    });
+
+    if (!app) {
+      throw new AppException(404, ErrorCode.APP_NOT_FOUND, '应用不存在');
+    }
+  }
+
+  /** 将应用转换为响应格式 */
+  private toResponse(app: {
+    id: string;
+    name: string;
+    description: string | null;
+    status: string;
+    createdAt: Date;
+    updatedAt: Date;
+  }) {
+    return {
+      id: app.id,
+      name: app.name,
+      description: app.description,
+      status: app.status,
+      createdAt: app.createdAt.toISOString(),
+      updatedAt: app.updatedAt.toISOString(),
+    };
+  }
+}

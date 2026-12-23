@@ -1,0 +1,22 @@
+import { z } from 'zod';
+
+export const appIdSchema = z.uuid('应用 id 格式不正确');
+//z.uuid(...)：路径参数必须是 uuid。乱写的 id 会先 400，不会拿去查库。
+export type AppId = z.infer<typeof appIdSchema>;
+
+export const createAppSchema = z.object({
+  name: z.string().trim().min(1, '应用名不能为空').max(50, '应用名最多 50 字'),
+  description: z.string().trim().max(200, '描述最多 200 字').optional(),
+});
+export type CreateAppInput = z.infer<typeof createAppSchema>;
+
+export const updateAppSchema = z
+  .object({
+    name: z.string().trim().min(1, '应用名不能为空').max(50, '应用名最多 50 字').optional(), //.optional()：这个字段可以不传。
+    description: z.string().trim().max(200, '描述最多 200 字').nullable().optional(), //.nullable()：描述可以显式传 null，表示清空
+  })
+  .refine((value) => value.name !== undefined || value.description !== undefined, {
+    message: '至少修改一个字段',
+  });
+//.refine(...)：自定义校验。如果 name 或 description 不为 undefined，则至少修改一个字段。
+export type UpdateAppInput = z.infer<typeof updateAppSchema>;

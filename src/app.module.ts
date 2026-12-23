@@ -12,6 +12,7 @@ import { TransformInterceptor } from './common/interceptors/transform.intercepto
 import { FilesModule } from './files/files.module.js';
 import { HttpErrorFilter } from './common/filters/http-error.filter.js';
 import { envSchema } from './config/env.schema.js'; // 环境变量校验
+import { AppsModule } from './apps/apps.module.js';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { envSchema } from './config/env.schema.js'; // 环境变量校验
     AuthModule, // 认证
     RedisModule, // Redis
     FilesModule, // 文件
+    AppsModule, // 应用
     ThrottlerModule.forRootAsync({
       imports: [RedisModule],
       inject: [RedisThrottlerStorage], // 注入 RedisThrottlerStorage

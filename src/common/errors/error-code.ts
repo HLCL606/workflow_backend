@@ -15,6 +15,7 @@ export const ErrorCode = {
   RATE_LIMITED: 'RATE_LIMITED', //请求频率过高
   INTERNAL_ERROR: 'INTERNAL_ERROR', //内部错误
   BAD_REQUEST: 'BAD_REQUEST', //请求错误
+  APP_NOT_FOUND: 'APP_NOT_FOUND', //应用未找到
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
