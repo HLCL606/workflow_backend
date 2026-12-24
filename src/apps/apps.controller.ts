@@ -1,12 +1,14 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Req, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AppsService } from './apps.service.js';
 import {
   appIdSchema,
   createAppSchema,
+  saveDraftSchema,
   updateAppSchema,
   type AppId,
   type CreateAppInput,
+  type SaveDraftInput,
   type UpdateAppInput,
 } from './apps.schemas.js';
 
@@ -48,5 +50,24 @@ export class AppsController {
     @Param('id', { schema: appIdSchema }) id: AppId,
   ) {
     return this.apps.remove(req.user.userId, id);
+  }
+
+  @Get(':id/draft')
+  @ApiOperation({ summary: '读取应用草稿' })
+  getDraft(
+    @Req() req: { user: { userId: string } },
+    @Param('id', { schema: appIdSchema }) id: AppId,
+  ) {
+    return this.apps.getDraft(req.user.userId, id);
+  }
+
+  @Put(':id/draft')
+  @ApiOperation({ summary: '保存应用草稿' })
+  saveDraft(
+    @Req() req: { user: { userId: string } },
+    @Param('id', { schema: appIdSchema }) id: AppId,
+    @Body({ schema: saveDraftSchema }) body: SaveDraftInput,
+  ) {
+    return this.apps.saveDraft(req.user.userId, id, body);
   }
 }

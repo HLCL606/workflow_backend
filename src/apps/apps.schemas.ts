@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { graphSchema, type Graph } from './graph.schemas.js';
 
 export const appIdSchema = z.uuid('应用 id 格式不正确');
 //z.uuid(...)：路径参数必须是 uuid。乱写的 id 会先 400，不会拿去查库。
@@ -20,3 +21,9 @@ export const updateAppSchema = z
   });
 //.refine(...)：自定义校验。如果 name 或 description 不为 undefined，则至少修改一个字段。
 export type UpdateAppInput = z.infer<typeof updateAppSchema>;
+
+export const saveDraftSchema = z.object({
+  revision: z.number().int().positive('revision 必须是正整数'),
+  graph: graphSchema,
+});
+export type SaveDraftInput = z.infer<typeof saveDraftSchema>;

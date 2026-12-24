@@ -16,6 +16,7 @@ export const ErrorCode = {
   INTERNAL_ERROR: 'INTERNAL_ERROR', //内部错误
   BAD_REQUEST: 'BAD_REQUEST', //请求错误
   APP_NOT_FOUND: 'APP_NOT_FOUND', //应用未找到
+  DRAFT_REVISION_CONFLICT: 'DRAFT_REVISION_CONFLICT', //草稿版本冲突
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

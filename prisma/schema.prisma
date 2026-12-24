@@ -102,6 +102,19 @@ model App {
   updatedAt   DateTime  @updatedAt
   deletedAt   DateTime?
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  draft     WorkflowDraft?
   @@index([workspaceId, deletedAt])
   @@map("apps")
+}
+
+model WorkflowDraft {
+  id        String   @id @default(uuid())
+  appId     String   @unique
+  graphJson Json
+  revision  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  app App @relation(fields: [appId], references: [id], onDelete: Cascade)
+
+  @@map("workflow_drafts")
 }

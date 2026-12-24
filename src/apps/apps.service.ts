@@ -2,7 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AppException } from '../common/errors/app.exception.js';
 import { ErrorCode } from '../common/errors/error-code.js';
-import type { CreateAppInput, UpdateAppInput } from './apps.schemas.js';
+import { defaultGraph } from './default-graph.js';
+import type { CreateAppInput, SaveDraftInput, UpdateAppInput } from './apps.schemas.js';
+import { graphSchema, type Graph } from './graph.schemas.js';
 
 @Injectable()
 export class AppsService {
@@ -34,12 +36,24 @@ export class AppsService {
       throw new AppException(404, ErrorCode.APP_NOT_FOUND, '个人空间不存在');
     }
 
-    const app = await this.prisma.app.create({
-      data: {
-        workspaceId: workspace.id,
-        name: input.name,
-        description: input.description,
-      },
+    const app = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.app.create({
+        data: {
+          workspaceId: workspace.id,
+          name: input.name,
+          description: input.description,
+        },
+      });
+
+      await tx.workflowDraft.create({
+        data: {
+          appId: created.id,
+          graphJson: defaultGraph,
+          revision: 1,
+        },
+      });
+
+      return created;
     });
 
     return this.toResponse(app);
@@ -91,6 +105,75 @@ export class AppsService {
     if (!app) {
       throw new AppException(404, ErrorCode.APP_NOT_FOUND, '应用不存在');
     }
+  }
+
+  /** 获取应用草稿 */
+  async getDraft(userId: string, appId: string) {
+    await this.assertAppAccess(userId, appId);
+
+    const draft = await this.prisma.workflowDraft.findUnique({
+      where: { appId },
+    });
+
+    if (!draft) {
+      throw new AppException(404, ErrorCode.APP_NOT_FOUND, '应用草稿不存在');
+    }
+
+    return this.toDraftResponse(draft);
+  }
+
+  /** 保存应用草稿 */
+  async saveDraft(userId: string, appId: string, input: SaveDraftInput) {
+    await this.assertAppAccess(userId, appId);
+
+    const updated = await this.prisma.workflowDraft.updateMany({
+      //updateMany：更新多条记录。
+      where: {
+        appId,
+        revision: input.revision,
+      },
+      data: {
+        graphJson: input.graph,
+        revision: { increment: 1 }, //increment：递增。revision 字段加 1。
+      },
+    });
+
+    if (updated.count === 0) {
+      //count 是这次 UPDATE 命中的行数
+      const draft = await this.prisma.workflowDraft.findUnique({
+        where: { appId },
+        select: { id: true },
+      });
+
+      if (!draft) {
+        throw new AppException(404, ErrorCode.APP_NOT_FOUND, '应用草稿不存在');
+      }
+
+      throw new AppException(409, ErrorCode.DRAFT_REVISION_CONFLICT, '草稿已被更新，请刷新后重试');
+    }
+
+    const draft = await this.prisma.workflowDraft.findUniqueOrThrow({
+      where: { appId },
+    });
+
+    return this.toDraftResponse(draft);
+  }
+
+  /** 将草稿转换为响应格式 */
+  private toDraftResponse(draft: {
+    appId: string;
+    graphJson: unknown;
+    revision: number;
+    updatedAt: Date;
+  }) {
+    const graph: Graph = graphSchema.parse(draft.graphJson);
+
+    return {
+      appId: draft.appId,
+      revision: draft.revision,
+      updatedAt: draft.updatedAt.toISOString(),
+      graph,
+    };
   }
 
   /** 将应用转换为响应格式 */
