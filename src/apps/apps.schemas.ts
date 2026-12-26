@@ -27,3 +27,10 @@ export const saveDraftSchema = z.object({
   graph: graphSchema,
 });
 export type SaveDraftInput = z.infer<typeof saveDraftSchema>;
+
+export const createRunSchema = z
+  .object({
+    input: z.record(z.string(), z.unknown()).optional().default({}),
+  })
+  .default({ input: {} });
+export type CreateRunInput = z.infer<typeof createRunSchema>;

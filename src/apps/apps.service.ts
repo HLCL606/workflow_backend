@@ -3,8 +3,16 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { AppException } from '../common/errors/app.exception.js';
 import { ErrorCode } from '../common/errors/error-code.js';
 import { defaultGraph } from './default-graph.js';
-import type { CreateAppInput, SaveDraftInput, UpdateAppInput } from './apps.schemas.js';
 import { graphSchema, type Graph } from './graph.schemas.js';
+import { checkRunnableGraph } from './graph-validator.js';
+import { Prisma } from '../generated/prisma/client.js';
+import type {
+  CreateAppInput,
+  CreateRunInput,
+  SaveDraftInput,
+  UpdateAppInput,
+} from './apps.schemas.js';
+import { executeGraph, type JsonObject } from './graph-executor.js';
 
 @Injectable()
 export class AppsService {
@@ -157,6 +165,81 @@ export class AppsService {
     });
 
     return this.toDraftResponse(draft);
+  }
+
+  /** 创建一次运行：先校验草稿图，再同步执行节点 */
+  async createRun(userId: string, appId: string, input: JsonObject = {}) {
+    await this.assertAppAccess(userId, appId); //断言用户有访问应用的权限
+
+    const draft = await this.prisma.workflowDraft.findUnique({
+      where: { appId },
+    }); //获取应用草稿
+
+    if (!draft) {
+      throw new AppException(404, ErrorCode.APP_NOT_FOUND, '应用草稿不存在');
+    }
+
+    const graph: Graph = graphSchema.parse(draft.graphJson); //将草稿图转换为 Graph 类型
+    const check = checkRunnableGraph(graph); //校验草稿图是否可运行
+    if (!check.ok) {
+      throw new AppException(400, ErrorCode.GRAPH_NOT_RUNNABLE, check.message);
+    }
+
+    const startedAt = new Date(); //开始时间
+    const executed = executeGraph(graph, input); //执行图
+    const status = executed.ok ? 'SUCCEEDED' : 'FAILED';
+    const output = executed.output; //输出
+    const error = executed.error; //错误
+    const nodeResults = executed.nodes; //节点执行结果
+    const finishedAt = new Date(); //结束时间
+
+    const run = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.workflowRun.create({
+        data: {
+          appId,
+          triggeredBy: userId,
+          status,
+          graphJson: graph as Prisma.InputJsonValue,
+          error,
+          startedAt,
+          finishedAt,
+        },
+      });
+
+      if (nodeResults.length > 0) {
+        await tx.nodeRun.createMany({
+          data: nodeResults.map((node) => ({
+            runId: created.id,
+            nodeId: node.nodeId,
+            nodeType: node.nodeType,
+            status: node.status,
+            inputJson: node.input as Prisma.InputJsonValue,
+            outputJson: node.output === null ? undefined : (node.output as Prisma.InputJsonValue),
+            error: node.error,
+            startedAt,
+            finishedAt,
+          })),
+        });
+      }
+
+      return created;
+    });
+    return {
+      id: run.id,
+      appId: run.appId,
+      status: run.status,
+      output,
+      error: run.error,
+      createdAt: run.createdAt.toISOString(),
+      nodes: nodeResults.map((node) => ({
+        nodeId: node.nodeId,
+        nodeType: node.nodeType,
+        status: node.status,
+        input: node.input,
+        output: node.output,
+        error: node.error,
+      })),
+    };
   }
 
   /** 将草稿转换为响应格式 */

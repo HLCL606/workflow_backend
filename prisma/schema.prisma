@@ -8,6 +8,7 @@ datasource db {
   provider = "postgresql"
 }
 
+//enum枚举
 enum UserStatus {
   ACTIVE
   DISABLED
@@ -30,6 +31,21 @@ enum AppStatus {
   ARCHIVED
 }
 
+enum WorkflowRunStatus { // 运行的状态
+  PENDING   //已创建，还没开始执行
+  RUNNING   //正在运行
+  SUCCEEDED //整次运行成功
+  FAILED    //整次运行失败
+}
+
+enum NodeRunStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  SKIPPED
+}
+
 model User {
   id              String     @id @default(uuid())
   email           String     @unique
@@ -46,6 +62,7 @@ model User {
   refreshTokens   RefreshToken[]
   ownedWorkspaces Workspace[]        @relation("WorkspaceOwner")
   workspaceMembers WorkspaceMember[]
+  workflowRuns     WorkflowRun[]
 
   @@index([status])
   @@index([deletedAt])
@@ -103,6 +120,8 @@ model App {
   deletedAt   DateTime?
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   draft     WorkflowDraft?
+  runs      WorkflowRun[]
+
   @@index([workspaceId, deletedAt])
   @@map("apps")
 }
@@ -117,4 +136,43 @@ model WorkflowDraft {
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
 
   @@map("workflow_drafts")
+}
+
+model WorkflowRun {
+  id          String            @id @default(uuid())
+  appId       String
+  triggeredBy String
+  status      WorkflowRunStatus @default(PENDING)
+  graphJson   Json
+  error       String?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  app         App               @relation(fields: [appId], references: [id], onDelete: Cascade)
+  user        User              @relation(fields: [triggeredBy], references: [id], onDelete: Cascade)
+  nodeRuns    NodeRun[]
+
+  @@index([appId, createdAt])
+  @@map("workflow_runs")
+}
+
+model NodeRun {
+  id         String        @id @default(uuid())
+  runId      String
+  nodeId     String
+  nodeType   String
+  status     NodeRunStatus @default(PENDING)
+  inputJson  Json?
+  outputJson Json?
+  error      String?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  run        WorkflowRun   @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, nodeId])
+  @@index([runId])
+  @@map("node_runs")
 }

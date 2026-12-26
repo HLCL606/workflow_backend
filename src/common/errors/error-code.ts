@@ -17,6 +17,7 @@ export const ErrorCode = {
   BAD_REQUEST: 'BAD_REQUEST', //请求错误
   APP_NOT_FOUND: 'APP_NOT_FOUND', //应用未找到
   DRAFT_REVISION_CONFLICT: 'DRAFT_REVISION_CONFLICT', //草稿版本冲突
+  GRAPH_NOT_RUNNABLE: 'GRAPH_NOT_RUNNABLE', //图无法运行
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

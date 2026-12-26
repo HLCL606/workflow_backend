@@ -4,10 +4,12 @@ import { AppsService } from './apps.service.js';
 import {
   appIdSchema,
   createAppSchema,
+  createRunSchema,
   saveDraftSchema,
   updateAppSchema,
   type AppId,
   type CreateAppInput,
+  type CreateRunInput,
   type SaveDraftInput,
   type UpdateAppInput,
 } from './apps.schemas.js';
@@ -69,5 +71,15 @@ export class AppsController {
     @Body({ schema: saveDraftSchema }) body: SaveDraftInput,
   ) {
     return this.apps.saveDraft(req.user.userId, id, body);
+  }
+
+  @Post(':id/runs')
+  @ApiOperation({ summary: '运行应用草稿' })
+  createRun(
+    @Req() req: { user: { userId: string } },
+    @Param('id', { schema: appIdSchema }) id: AppId,
+    @Body({ schema: createRunSchema }) body: CreateRunInput,
+  ) {
+    return this.apps.createRun(req.user.userId, id, body.input);
   }
 }
