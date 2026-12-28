@@ -13,6 +13,7 @@ import { FilesModule } from './files/files.module.js';
 import { HttpErrorFilter } from './common/filters/http-error.filter.js';
 import { envSchema } from './config/env.schema.js'; // 环境变量校验
 import { AppsModule } from './apps/apps.module.js';
+import { CredentialsModule } from './credentials/credentials.module.js';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { AppsModule } from './apps/apps.module.js';
     RedisModule, // Redis
     FilesModule, // 文件
     AppsModule, // 应用
+    CredentialsModule, // 模型凭证
     ThrottlerModule.forRootAsync({
       imports: [RedisModule],
       inject: [RedisThrottlerStorage], // 注入 RedisThrottlerStorage

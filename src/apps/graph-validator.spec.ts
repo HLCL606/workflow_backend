@@ -68,4 +68,26 @@ describe('checkRunnableGraph', () => {
       message: '图中存在环',
     });
   });
+
+  it('开始 → LLM → 结束 可以通过图结构校验', () => {
+    const graph: Graph = {
+      nodes: [
+        node('start-1', 'start'),
+        {
+          id: 'llm-1',
+          type: 'llm',
+          position: { x: 200, y: 0 },
+          data: { title: 'LLM' }, // 还没选模型，结构校验仍放行；缺配置留给执行器失败
+        },
+        node('end-1', 'end', 400),
+      ],
+      edges: [
+        { id: 'e1', source: 'start-1', target: 'llm-1' },
+        { id: 'e2', source: 'llm-1', target: 'end-1' },
+      ],
+      viewport,
+    };
+
+    expect(checkRunnableGraph(graph)).toEqual({ ok: true });
+  });
 });

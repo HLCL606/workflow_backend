@@ -7,11 +7,15 @@ import {
   createRunSchema,
   saveDraftSchema,
   updateAppSchema,
+  runIdSchema,
+  versionIdSchema,
   type AppId,
   type CreateAppInput,
   type CreateRunInput,
+  type RunId,
   type SaveDraftInput,
   type UpdateAppInput,
+  type VersionId,
 } from './apps.schemas.js';
 
 @ApiTags('应用')
@@ -73,6 +77,43 @@ export class AppsController {
     return this.apps.saveDraft(req.user.userId, id, body);
   }
 
+  @Post(':id/publish')
+  @ApiOperation({ summary: '发布当前草稿' })
+  publish(
+    @Req() req: { user: { userId: string } },
+    @Param('id', { schema: appIdSchema }) id: AppId,
+  ) {
+    return this.apps.publish(req.user.userId, id);
+  }
+
+  @Get(':id/publish')
+  @ApiOperation({ summary: '读取当前发布版本' })
+  getPublished(
+    @Req() req: { user: { userId: string } },
+    @Param('id', { schema: appIdSchema }) id: AppId,
+  ) {
+    return this.apps.getPublished(req.user.userId, id);
+  }
+
+  @Get(':id/versions')
+  @ApiOperation({ summary: '应用的发布历史' })
+  listVersions(
+    @Req() req: { user: { userId: string } },
+    @Param('id', { schema: appIdSchema }) id: AppId,
+  ) {
+    return this.apps.listVersions(req.user.userId, id);
+  }
+
+  @Get(':id/versions/:versionId')
+  @ApiOperation({ summary: '读取某一版发布' })
+  getVersion(
+    @Req() req: { user: { userId: string } },
+    @Param('id', { schema: appIdSchema }) id: AppId,
+    @Param('versionId', { schema: versionIdSchema }) versionId: VersionId,
+  ) {
+    return this.apps.getVersion(req.user.userId, id, versionId);
+  }
+
   @Post(':id/runs')
   @ApiOperation({ summary: '运行应用草稿' })
   createRun(
@@ -81,5 +122,26 @@ export class AppsController {
     @Body({ schema: createRunSchema }) body: CreateRunInput,
   ) {
     return this.apps.createRun(req.user.userId, id, body.input);
+  }
+
+  @Post(':id/published-runs')
+  @ApiOperation({ summary: '运行当前发布版本' })
+  createPublishedRun(
+    @Req() req: { user: { userId: string } },
+    @Param('id', { schema: appIdSchema }) id: AppId,
+    @Body({ schema: createRunSchema }) body: CreateRunInput,
+  ) {
+    // 访问入口只运行当前发布版本，具体版本由后端决定
+    return this.apps.createPublishedRun(req.user.userId, id, body.input);
+  }
+
+  @Get(':id/runs/:runId')
+  @ApiOperation({ summary: '查询某一次运行' })
+  getRun(
+    @Req() req: { user: { userId: string } },
+    @Param('id', { schema: appIdSchema }) id: AppId,
+    @Param('runId', { schema: runIdSchema }) runId: RunId,
+  ) {
+    return this.apps.getRun(req.user.userId, id, runId);
   }
 }

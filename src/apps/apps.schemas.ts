@@ -5,6 +5,13 @@ export const appIdSchema = z.uuid('应用 id 格式不正确');
 //z.uuid(...)：路径参数必须是 uuid。乱写的 id 会先 400，不会拿去查库。
 export type AppId = z.infer<typeof appIdSchema>;
 
+export const runIdSchema = z.uuid('运行 id 格式不正确');
+export const versionIdSchema = z.uuid('版本 id 格式不正确');
+// 路径里的 versionId 必须是 uuid。乱写会先 400，不会拿去查库。
+export type VersionId = z.infer<typeof versionIdSchema>;
+// VersionId 只在编译期存在，运行时会被擦掉。它表示「通过 versionIdSchema 校验后的字符串」。
+export type RunId = z.infer<typeof runIdSchema>;
+
 export const createAppSchema = z.object({
   name: z.string().trim().min(1, '应用名不能为空').max(50, '应用名最多 50 字'),
   description: z.string().trim().max(200, '描述最多 200 字').optional(),

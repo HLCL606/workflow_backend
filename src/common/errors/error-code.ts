@@ -18,6 +18,12 @@ export const ErrorCode = {
   APP_NOT_FOUND: 'APP_NOT_FOUND', //应用未找到
   DRAFT_REVISION_CONFLICT: 'DRAFT_REVISION_CONFLICT', //草稿版本冲突
   GRAPH_NOT_RUNNABLE: 'GRAPH_NOT_RUNNABLE', //图无法运行
+  WORKSPACE_NOT_FOUND: 'WORKSPACE_NOT_FOUND', //工作空间未找到
+  CREDENTIAL_PROVIDER_INVALID: 'CREDENTIAL_PROVIDER_INVALID', //不支持的模型供应商
+  GRAPH_CATALOG_INVALID: 'GRAPH_CATALOG_INVALID', // 图里的供应商或模型不在目录中
+  RUN_NOT_FOUND: 'RUN_NOT_FOUND', // 运行记录不存在，或不属于这个应用
+  VERSION_NOT_FOUND: 'VERSION_NOT_FOUND', // 发布版本不存在，或不属于这个应用
+  APP_NOT_PUBLISHED: 'APP_NOT_PUBLISHED', // 应用还没有发布，访问入口无法运行
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

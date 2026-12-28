@@ -1,6 +1,14 @@
 import type { Graph, GraphNodeType } from './graph.schemas.js';
+import { isCatalogModel } from '../credentials/provider-catalog.js';
 
+// 运行时注入的类型
 export type JsonObject = Record<string, unknown>;
+
+// 运行时注入的类型
+export type LlmRuntime = {
+  getApiKey: (provider: string) => Promise<string | null>; // 取出当前空间的明文 Key
+  complete: (input: { apiKey: string; model: string; prompt: string }) => Promise<string>; // 真正调用模型
+};
 
 export type NodeExecResult = {
   nodeId: string;
@@ -18,7 +26,10 @@ export type GraphExecResult = {
   nodes: NodeExecResult[];
 };
 
-const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
+// 只认 {{start-1.name}} 这种写法：节点 id . 字段名
+const PLACEHOLDER = /\{\{\s*([A-Za-z0-9_-]+)\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
+// 用来发现旧写法 {{name}}，避免它被原样留在结果里
+const ANY_PLACEHOLDER = /\{\{\s*[^}]+\s*\}\}/g;
 
 function stringifyVar(name: string, value: unknown): string {
   if (value === undefined) {
@@ -31,28 +42,85 @@ function stringifyVar(name: string, value: unknown): string {
   throw new Error(`变量 ${name} 不能转成文本`);
 }
 
-function renderTemplate(template: string, input: JsonObject): string {
-  return template.replace(PLACEHOLDER, (_match, name: string) => stringifyVar(name, input[name]));
+// 渲染模板
+function renderTemplate(template: string, pool: JsonObject): string {
+  // 替换模板中的变量
+  const rendered = template.replace(PLACEHOLDER, (_match, nodeId: string, field: string) => {
+    const nodeOutput = pool[nodeId]; // 从变量池取出节点输出
+    if (nodeOutput === undefined || typeof nodeOutput !== 'object' || nodeOutput === null) {
+      throw new Error(`缺少变量：${nodeId}.${field}`);
+    }
+    return stringifyVar(`${nodeId}.${field}`, (nodeOutput as JsonObject)[field]);
+  });
+
+  // 旧的 {{name}} 不会被上面的规则替换。这里直接失败，避免看起来像运行成功
+  const leftover = rendered.match(ANY_PLACEHOLDER); // 检查是否还有未替换的变量
+  if (leftover) {
+    throw new Error('变量必须写成 {{节点id.字段}}，例如 {{start-1.name}}');
+  }
+
+  return rendered; // 返回渲染后的模板
 }
 
-function executeNode(
-  type: GraphNodeType,
-  data: Graph['nodes'][number]['data'],
+async function executeNode(
+  node: Graph['nodes'][number],
   input: JsonObject,
-): JsonObject {
-  if (type === 'start') {
+  pool: JsonObject,
+  runtime?: LlmRuntime,
+): Promise<JsonObject> {
+  if (node.type === 'start') {
     return { ...input };
   }
 
-  if (type === 'template') {
-    return { text: renderTemplate(data.template ?? '', input) };
+  if (node.type === 'template') {
+    return { text: renderTemplate(node.data.template ?? '', pool) };
   }
 
+  if (node.type === 'llm') {
+    if (!runtime) {
+      throw new Error('LLM 运行环境未准备好');
+    }
+
+    const provider = node.data.provider;
+    const model = node.data.model;
+    const prompt = node.data.prompt?.trim();
+
+    if (!provider) {
+      throw new Error('LLM 节点还没选择供应商');
+    }
+    if (!model) {
+      throw new Error('LLM 节点还没选择模型');
+    }
+    if (!prompt) {
+      throw new Error('LLM 节点还没填写提示词');
+    }
+    if (!isCatalogModel(provider, model)) {
+      throw new Error('LLM 节点使用了不支持的模型');
+    }
+
+    const apiKey = await runtime.getApiKey(provider);
+    if (!apiKey) {
+      throw new Error('请先在设置里配置 DeepSeek Key');
+    }
+
+    // prompt 里可以写 {{start-1.query}}，这里替换成变量池里的值
+    const rendered = renderTemplate(prompt, pool);
+    const text = await runtime.complete({ apiKey, model, prompt: rendered });
+    return { text };
+  }
+
+  const previous = Object.values(pool).at(-1);
+  if (previous && typeof previous === 'object' && previous !== null) {
+    return { ...(previous as JsonObject) };
+  }
   return { ...input };
 }
-
 /** 执行图 */
-export function executeGraph(graph: Graph, input: JsonObject = {}): GraphExecResult {
+export async function executeGraph(
+  graph: Graph, //图
+  input: JsonObject = {}, //节点输入
+  runtime?: LlmRuntime, //运行时注入的类型
+): Promise<GraphExecResult> {
   const nodesById = new Map(graph.nodes.map((node) => [node.id, node])); //节点 id 到节点对象的映射
   const incoming = new Map<string, string[]>(); //入边
   const outgoing = new Map<string, string[]>(); //出边
@@ -77,32 +145,27 @@ export function executeGraph(graph: Graph, input: JsonObject = {}): GraphExecRes
   let failed = false; //是否失败
   let error: string | null = null; //错误
 
-  const visit = (nodeId: string) => {
-    if (outputs.has(nodeId) || failed) return; //如果节点输出已存在或失败，则返回
+  const visit = async (nodeId: string) => {
+    if (outputs.has(nodeId) || failed) return;
 
-    const node = nodesById.get(nodeId); //节点对象
+    const node = nodesById.get(nodeId);
     if (!node) {
       throw new Error('节点不存在');
     }
 
-    const preds = incoming.get(nodeId) ?? []; //入边
+    const preds = incoming.get(nodeId) ?? [];
     for (const predId of preds) {
-      visit(predId); //访问前驱节点
+      await visit(predId); // 前驱节点可能正在等模型返回
     }
-    if (failed) return; //如果失败，则返回
+    if (failed) return;
 
-    const nodeInput: JsonObject =
-      node.type === 'start'
-        ? { ...input }
-        : preds.length > 0
-          ? { ...(outputs.get(preds[0]) ?? {}) }
-          : {}; //节点输入
+    const pool: JsonObject = Object.fromEntries(outputs); //变量池：已经跑完的节点，按节点 id 放下它们的输出
+    const nodeInput: JsonObject = node.type === 'start' ? { ...input } : pool; //节点输入
 
     try {
-      const output = executeNode(node.type, node.data, nodeInput); // 执行节点
-      outputs.set(nodeId, output); //设置节点输出
+      const output = await executeNode(node, nodeInput, pool, runtime);
+      outputs.set(nodeId, output);
       results.push({
-        //添加节点执行结果
         nodeId: node.id,
         nodeType: node.type,
         status: 'SUCCEEDED',
@@ -111,25 +174,25 @@ export function executeGraph(graph: Graph, input: JsonObject = {}): GraphExecRes
         error: null,
       });
     } catch (caught) {
-      failed = true; //设置失败
-      error = caught instanceof Error ? caught.message : '运行失败'; //设置错误
+      failed = true;
+      error = caught instanceof Error ? caught.message : '运行失败';
       results.push({
-        nodeId: node.id, //节点 id
-        nodeType: node.type, //节点类型
+        nodeId: node.id,
+        nodeType: node.type,
         status: 'FAILED',
-        input: nodeInput, //节点输入
-        output: null, //节点输出 null 表示失败
-        error, //节点错误
+        input: nodeInput,
+        output: null,
+        error,
       });
       return;
     }
 
     for (const nextId of outgoing.get(nodeId) ?? []) {
-      visit(nextId);
+      await visit(nextId);
     }
   };
 
-  visit(start.id); //访问开始节点
+  await visit(start.id); //访问开始节点
 
   if (failed) {
     return {
