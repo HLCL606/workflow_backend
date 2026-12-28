@@ -11,7 +11,14 @@ describe('callDeepSeekChat', () => {
       ok: true,
       status: 200,
       json: async () => ({
-        choices: [{ message: { content: '  你好，阿良  ' } }],
+        choices: [
+          {
+            message: {
+              content: '  你好，阿良  ',
+              reasoning_content: '  不该带出去的思维链  ',
+            },
+          },
+        ],
       }),
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -22,7 +29,7 @@ describe('callDeepSeekChat', () => {
         model: 'deepseek-flash',
         prompt: '打个招呼',
       }),
-    ).resolves.toBe('你好，阿良');
+    ).resolves.toEqual({ text: '你好，阿良', reasoning: null });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -37,6 +44,61 @@ describe('callDeepSeekChat', () => {
       stream: false,
       thinking: { type: 'disabled' },
     });
+  });
+
+  it('打开思考时分别返回思维链和最终回答', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: '  9.8 更大  ',
+              reasoning_content: '  先比较整数部分  ',
+            },
+          },
+        ],
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      callDeepSeekChat({
+        apiKey: 'sk-test-deepseek-key',
+        model: 'deepseek-flash',
+        prompt: '9.11 和 9.8 哪个大',
+        thinking: true,
+      }),
+    ).resolves.toEqual({ text: '9.8 更大', reasoning: '先比较整数部分' });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      stream: false,
+      thinking: { type: 'enabled' },
+    });
+  });
+
+  it('打开思考但没有思维链时，最终回答仍然成功', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: '最终回答', reasoning_content: '   ' } }],
+        }),
+      }),
+    );
+
+    await expect(
+      callDeepSeekChat({
+        apiKey: 'sk-test-deepseek-key',
+        model: 'deepseek-flash',
+        prompt: '打个招呼',
+        thinking: true,
+      }),
+    ).resolves.toEqual({ text: '最终回答', reasoning: null });
   });
 
   it('接口失败时抛出对方的错误信息', async () => {

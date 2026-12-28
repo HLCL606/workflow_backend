@@ -24,6 +24,41 @@ describe('graphSchema', () => {
     });
 
     expect(graph.nodes[1]?.type).toBe('llm');
+    expect(graph.nodes[1]?.type === 'llm' ? graph.nodes[1].data.thinking : undefined).toBeUndefined();
+  });
+
+  it('LLM 节点可以保存思考开关', () => {
+    const graph = graphSchema.parse({
+      nodes: [
+        {
+          id: 'llm-1',
+          type: 'llm',
+          position: { x: 0, y: 0 },
+          data: { title: 'LLM', thinking: true },
+        },
+      ],
+      edges: [],
+      viewport,
+    });
+
+    expect(graph.nodes[0]?.type === 'llm' ? graph.nodes[0].data.thinking : undefined).toBe(true);
+  });
+
+  it('thinking 写成字符串时不能保存', () => {
+    const result = graphSchema.safeParse({
+      nodes: [
+        {
+          id: 'llm-1',
+          type: 'llm',
+          position: { x: 0, y: 0 },
+          data: { title: 'LLM', thinking: 'true' },
+        },
+      ],
+      edges: [],
+      viewport,
+    });
+
+    expect(result.success).toBe(false);
   });
 
   it('不认识的节点类型不能保存', () => {

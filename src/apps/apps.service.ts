@@ -15,6 +15,7 @@ import type {
   CreateRunInput,
   SaveDraftInput,
   UpdateAppInput,
+  ListRunsQuery,
 } from './apps.schemas.js';
 import { executeGraph, type JsonObject } from './graph-executor.js';
 
@@ -400,6 +401,53 @@ export class AppsService {
     return this.toRunResponse(run, [], graph);
   }
 
+  /** 列出这个应用的运行记录。只给摘要，新的在前 */
+  async listRuns(userId: string, appId: string, query: ListRunsQuery) {
+    await this.assertAppAccess(userId, appId); // 只有这个应用所在空间的成员能看
+
+    const where = {
+      appId,
+      // draft：草稿试运行，版本 id 为空
+      // published：正式运行，版本 id 有值
+      // all：不加这个条件
+      ...(query.source === 'draft' ? { workflowVersionId: null } : {}),
+      ...(query.source === 'published' ? { workflowVersionId: { not: null } } : {}),
+    };
+
+    const [total, runs] = await this.prisma.$transaction([
+      this.prisma.workflowRun.count({ where }), // 当前筛选下总共有多少条，给分页用
+      this.prisma.workflowRun.findMany({
+        where,
+        orderBy: { createdAt: 'desc' }, // 新的在前
+        skip: (query.page - 1) * query.pageSize, // 第 1 页跳过 0 条
+        take: query.pageSize,
+        select: {
+          id: true,
+          status: true,
+          error: true,
+          createdAt: true,
+          workflowVersionId: true,
+          workflowVersion: { select: { version: true } }, // 页面显示第几版
+        },
+      }),
+    ]);
+
+    return {
+      items: runs.map((run) => ({
+        id: run.id,
+        status: run.status,
+        source: run.workflowVersionId === null ? 'draft' : 'published',
+        workflowVersionId: run.workflowVersionId,
+        version: run.workflowVersion?.version ?? null, // 草稿试运行没有版本号
+        error: run.error,
+        createdAt: run.createdAt.toISOString(),
+      })),
+      page: query.page,
+      pageSize: query.pageSize,
+      total,
+    };
+  }
+
   /** 查询某一次运行。只能看自己有权限的应用下的记录 */
   async getRun(userId: string, appId: string, runId: string) {
     await this.assertAppAccess(userId, appId);
@@ -434,7 +482,7 @@ export class AppsService {
       // 执行图，得到每个节点的结果
       const executed = await executeGraph(graph, input, {
         getApiKey: (provider) => this.credentials.getPlainApiKey(userId, provider as 'deepseek'), // 取出当前空间的明文 Key
-        complete: (payload) => callDeepSeekChat(payload), // 真正调用模型
+        complete: (payload) => callDeepSeekChat(payload), // 按节点开关调用模型，返回最终回答和思维链
       });
       const finishedAt = new Date();
       const status = executed.ok ? 'SUCCEEDED' : 'FAILED';

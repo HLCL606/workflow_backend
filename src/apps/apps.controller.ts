@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Req, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AppsService } from './apps.service.js';
 import {
@@ -9,6 +9,8 @@ import {
   updateAppSchema,
   runIdSchema,
   versionIdSchema,
+  listRunsQuerySchema,
+  type ListRunsQuery,
   type AppId,
   type CreateAppInput,
   type CreateRunInput,
@@ -133,6 +135,17 @@ export class AppsController {
   ) {
     // 访问入口只运行当前发布版本，具体版本由后端决定
     return this.apps.createPublishedRun(req.user.userId, id, body.input);
+  }
+
+  @Get(':id/runs')
+  @ApiOperation({ summary: '应用的运行记录列表' })
+  listRuns(
+    @Req() req: { user: { userId: string } },
+    @Param('id', { schema: appIdSchema }) id: AppId,
+    @Query({ schema: listRunsQuerySchema }) query: ListRunsQuery,
+  ) {
+    // 列表只返回摘要，节点输入输出留给详情接口
+    return this.apps.listRuns(req.user.userId, id, query);
   }
 
   @Get(':id/runs/:runId')

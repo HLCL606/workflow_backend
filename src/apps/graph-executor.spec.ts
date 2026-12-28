@@ -50,7 +50,10 @@ function graphWithLlm(data: Graph['nodes'][number]['data']): Graph {
 function fakeRuntime(overrides: Partial<LlmRuntime> = {}): LlmRuntime {
   return {
     getApiKey: vi.fn(async () => 'sk-test-deepseek-key'),
-    complete: vi.fn(async ({ prompt }) => `模型回复：${prompt}`),
+    complete: vi.fn(async ({ prompt, thinking }) => ({
+      text: `模型回复：${prompt}`,
+      reasoning: thinking ? `思考：${prompt}` : null,
+    })),
     ...overrides,
   };
 }
@@ -159,8 +162,41 @@ describe('executeGraph', () => {
       apiKey: 'sk-test-deepseek-key',
       model: 'deepseek-flash',
       prompt: '请介绍 阿良',
+      thinking: false,
     });
     expect(result.nodes.find((item) => item.nodeType === 'llm')?.output).toEqual({
+      text: '模型回复：请介绍 阿良',
+      reasoning: null,
+    });
+  });
+
+  it('打开思考时 LLM 节点留下思维链，结束输出只给最终回答', async () => {
+    const runtime = fakeRuntime();
+    const result = await executeGraph(
+      graphWithLlm({
+        title: 'LLM',
+        provider: 'deepseek',
+        model: 'deepseek-flash',
+        prompt: '请介绍 {{start-1.name}}',
+        thinking: true,
+      }),
+      { name: '阿良' },
+      runtime,
+    );
+
+    expect(result.ok).toBe(true);
+    expect(runtime.complete).toHaveBeenCalledWith({
+      apiKey: 'sk-test-deepseek-key',
+      model: 'deepseek-flash',
+      prompt: '请介绍 阿良',
+      thinking: true,
+    });
+    expect(result.nodes.find((item) => item.nodeType === 'llm')?.output).toEqual({
+      text: '模型回复：请介绍 阿良',
+      reasoning: '思考：请介绍 阿良',
+    });
+    expect(result.output).toEqual({ text: '模型回复：请介绍 阿良' });
+    expect(result.nodes.find((item) => item.nodeType === 'end')?.output).toEqual({
       text: '模型回复：请介绍 阿良',
     });
   });

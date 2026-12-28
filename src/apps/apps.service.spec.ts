@@ -182,3 +182,130 @@ describe('AppsService.createPublishedRun', () => {
     );
   });
 });
+
+describe('AppsService.listRuns', () => {
+  const prisma = {
+    app: { findFirst: vi.fn() },
+    workflowRun: { count: vi.fn(), findMany: vi.fn() },
+    $transaction: vi.fn(),
+  };
+  const credentials = {};
+  const service = new AppsService(
+    prisma as unknown as PrismaService,
+    credentials as unknown as CredentialsService,
+  );
+
+  beforeEach(() => {
+    prisma.app.findFirst.mockReset();
+    prisma.workflowRun.count.mockReset();
+    prisma.workflowRun.findMany.mockReset();
+    prisma.$transaction.mockReset();
+    prisma.app.findFirst.mockResolvedValue({ id: 'app-1' });
+    prisma.$transaction.mockImplementation(async (ops: Promise<unknown>[]) => Promise.all(ops));
+  });
+
+  it('列表只返回摘要，并区分草稿和发布版本', async () => {
+    prisma.workflowRun.count.mockResolvedValue(2);
+    prisma.workflowRun.findMany.mockResolvedValue([
+      {
+        id: 'run-2',
+        status: 'SUCCEEDED',
+        error: null,
+        createdAt: new Date('2026-12-28T03:00:00.000Z'),
+        workflowVersionId: 'ver-1',
+        workflowVersion: { version: 1 },
+      },
+      {
+        id: 'run-1',
+        status: 'FAILED',
+        error: '缺少变量：start-1.name',
+        createdAt: new Date('2026-12-28T02:00:00.000Z'),
+        workflowVersionId: null,
+        workflowVersion: null,
+      },
+    ]);
+
+    await expect(
+      service.listRuns('user-1', 'app-1', { page: 1, pageSize: 20, source: 'all' }),
+    ).resolves.toEqual({
+      items: [
+        {
+          id: 'run-2',
+          status: 'SUCCEEDED',
+          source: 'published',
+          workflowVersionId: 'ver-1',
+          version: 1,
+          error: null,
+          createdAt: '2026-12-28T03:00:00.000Z',
+        },
+        {
+          id: 'run-1',
+          status: 'FAILED',
+          source: 'draft',
+          workflowVersionId: null,
+          version: null,
+          error: '缺少变量：start-1.name',
+          createdAt: '2026-12-28T02:00:00.000Z',
+        },
+      ],
+      page: 1,
+      pageSize: 20,
+      total: 2,
+    });
+    expect(prisma.workflowRun.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { appId: 'app-1' },
+        orderBy: { createdAt: 'desc' },
+        skip: 0,
+        take: 20,
+      }),
+    );
+  });
+
+  it('可以只看草稿试运行，并按页跳过前面的记录', async () => {
+    prisma.workflowRun.count.mockResolvedValue(3);
+    prisma.workflowRun.findMany.mockResolvedValue([]);
+
+    await service.listRuns('user-1', 'app-1', { page: 2, pageSize: 1, source: 'draft' });
+
+    expect(prisma.workflowRun.count).toHaveBeenCalledWith({
+      where: { appId: 'app-1', workflowVersionId: null },
+    });
+    expect(prisma.workflowRun.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { appId: 'app-1', workflowVersionId: null },
+        skip: 1,
+        take: 1,
+      }),
+    );
+  });
+
+  it('已发布运行只查带版本 id 的记录', async () => {
+    prisma.workflowRun.count.mockResolvedValue(0);
+    prisma.workflowRun.findMany.mockResolvedValue([]);
+
+    await service.listRuns('user-1', 'app-1', { page: 1, pageSize: 20, source: 'published' });
+
+    expect(prisma.workflowRun.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { appId: 'app-1', workflowVersionId: { not: null } },
+      }),
+    );
+  });
+
+  it('没有这个应用的访问权限时返回 404', async () => {
+    prisma.app.findFirst.mockResolvedValue(null);
+
+    try {
+      await service.listRuns('user-2', 'app-1', { page: 1, pageSize: 20, source: 'all' });
+      throw new Error('应当抛出 404');
+    } catch (error) {
+      expect(error).toBeInstanceOf(AppException);
+      expect((error as AppException).getStatus()).toBe(404);
+      expect((error as AppException).getResponse()).toMatchObject({
+        errorCode: ErrorCode.APP_NOT_FOUND,
+      });
+    }
+    expect(prisma.workflowRun.findMany).not.toHaveBeenCalled();
+  });
+});

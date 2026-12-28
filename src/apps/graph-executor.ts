@@ -7,7 +7,12 @@ export type JsonObject = Record<string, unknown>;
 // 运行时注入的类型
 export type LlmRuntime = {
   getApiKey: (provider: string) => Promise<string | null>; // 取出当前空间的明文 Key
-  complete: (input: { apiKey: string; model: string; prompt: string }) => Promise<string>; // 真正调用模型
+  complete: (input: {
+    apiKey: string;
+    model: string;
+    prompt: string;
+    thinking?: boolean; // 这个节点要不要打开思考。不传按关闭处理
+  }) => Promise<{ text: string; reasoning: string | null }>; // 最终回答和思维链分开返回
 };
 
 export type NodeExecResult = {
@@ -105,14 +110,30 @@ async function executeNode(
 
     // prompt 里可以写 {{start-1.query}}，这里替换成变量池里的值
     const rendered = renderTemplate(prompt, pool);
-    const text = await runtime.complete({ apiKey, model, prompt: rendered });
-    return { text };
+    // 旧图没有 thinking 时按关闭处理，行为和现在一样
+    const result = await runtime.complete({
+      apiKey,
+      model,
+      prompt: rendered,
+      thinking: node.data.thinking === true,
+    });
+    // text 给后面节点引用。reasoning 只留在这个节点的运行结果里展示
+    return { text: result.text, reasoning: result.reasoning };
   }
 
-  const previous = Object.values(pool).at(-1);
-  if (previous && typeof previous === 'object' && previous !== null) {
-    return { ...(previous as JsonObject) };
+  if (node.type === 'end') {
+    const previous = Object.values(pool).at(-1); // 取出刚刚跑完的上一个节点输出
+    if (previous && typeof previous === 'object' && previous !== null) {
+      const output = { ...(previous as JsonObject) };
+      // 思维链只留在 LLM 节点日志里。结束输出继续只给最终结果
+      if (typeof output.text === 'string' && 'reasoning' in output) {
+        delete output.reasoning;
+      }
+      return output;
+    }
+    return { ...input };
   }
+
   return { ...input };
 }
 /** 执行图 */

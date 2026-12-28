@@ -41,3 +41,18 @@ export const createRunSchema = z
   })
   .default({ input: {} });
 export type CreateRunInput = z.infer<typeof createRunSchema>;
+
+export const listRunsQuerySchema = z.object({
+  // 查询串里的数字一开始是字符串，coerce 会先转成数字再校验
+  page: z.coerce.number().int().min(1, 'page 必须是正整数').default(1),
+  pageSize: z.coerce
+    .number()
+    .int()
+    .min(1, 'pageSize 必须是正整数')
+    .max(50, 'pageSize 最多 50')
+    .default(20),
+  // all：全部；draft：草稿试运行；published：已发布运行
+  source: z.enum(['all', 'draft', 'published']).default('all'),
+});
+// ListRunsQuery 只在编译期存在，表示校验通过后的查询对象
+export type ListRunsQuery = z.infer<typeof listRunsQuerySchema>;

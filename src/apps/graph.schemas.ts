@@ -44,6 +44,7 @@ const llmNodeSchema = z.object({
     provider: z.string().trim().min(1, '供应商标识不能为空').optional(), // 没配完也可以先保存
     model: z.string().trim().min(1, '模型标识不能为空').optional(),
     prompt: z.string().max(8000, '提示词最多 8000 字').optional(),
+    thinking: z.boolean().optional(), // 这个节点要不要打开思考。不传或 false 都表示关闭
   }),
 });
 
