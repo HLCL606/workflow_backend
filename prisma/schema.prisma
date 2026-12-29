@@ -8,14 +8,42 @@ datasource db {
   provider = "postgresql"
 }
 
+//enum枚举
 enum UserStatus {
   ACTIVE
   DISABLED
   PENDING_VERIFICATION
 }
+
 enum UserRole {
   USER
   ADMIN
+}
+
+enum WorkspaceMemberRole {
+  OWNER
+  EDITOR
+  VIEWER
+}
+
+enum AppStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum WorkflowRunStatus { // 运行的状态
+  PENDING   //已创建，还没开始执行
+  RUNNING   //正在运行
+  SUCCEEDED //整次运行成功
+  FAILED    //整次运行失败
+}
+
+enum NodeRunStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  SKIPPED
 }
 
 model User {
@@ -32,6 +60,11 @@ model User {
   updatedAt       DateTime   @updatedAt
   deletedAt       DateTime?
   refreshTokens   RefreshToken[]
+  ownedWorkspaces Workspace[]        @relation("WorkspaceOwner")
+  workspaceMembers WorkspaceMember[]
+  workflowRuns     WorkflowRun[]
+  publishedVersions WorkflowVersion[] // 这个用户点过哪些发布
+
   @@index([status])
   @@index([deletedAt])
   @@map("users")
@@ -49,4 +82,154 @@ model RefreshToken {
 
   @@index([userId])
   @@map("refresh_tokens")
+}
+
+model Workspace {
+  id        String   @id @default(uuid())
+  name      String
+  ownerId   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner   User               @relation("WorkspaceOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members WorkspaceMember[]
+  apps    App[]
+  providerCredentials WorkspaceProviderCredential[]
+
+  @@index([ownerId])
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  id          String              @id @default(uuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceMemberRole @default(OWNER)
+  createdAt   DateTime            @default(now())
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([workspaceId, userId])
+  @@index([userId])
+  @@map("workspace_members")
+}
+
+model App {
+  id          String    @id @default(uuid())
+  workspaceId String
+  name        String
+  description String?
+  status      AppStatus @default(ACTIVE)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  draft     WorkflowDraft?
+  runs      WorkflowRun[]
+  versions  WorkflowVersion[] @relation("AppVersions") // 这个应用发布过的所有版本
+  publishedVersionId String?  @unique // 当前生效的发布版本；还没发布过就是 null
+  publishedVersion   WorkflowVersion? @relation("AppPublishedVersion", fields: [publishedVersionId], references: [id])
+  providerCredentials AppProviderCredential[]
+
+  @@index([workspaceId, deletedAt])
+  @@map("apps")
+}
+
+model WorkflowDraft {
+  id        String   @id @default(uuid())
+  appId     String   @unique
+  graphJson Json
+  revision  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  app App @relation(fields: [appId], references: [id], onDelete: Cascade)
+
+  @@map("workflow_drafts")
+}
+
+model WorkflowRun {
+  id          String            @id @default(uuid())
+  appId       String
+  triggeredBy String
+  status      WorkflowRunStatus @default(PENDING)
+  graphJson   Json
+  workflowVersionId String?
+  error       String?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  app         App               @relation(fields: [appId], references: [id], onDelete: Cascade)
+  user        User              @relation(fields: [triggeredBy], references: [id], onDelete: Cascade)
+  nodeRuns    NodeRun[]
+  workflowVersion WorkflowVersion? @relation(fields: [workflowVersionId], references: [id], onDelete: NoAction)
+
+  @@index([appId, createdAt])
+  @@index([workflowVersionId])
+  @@map("workflow_runs")
+}
+
+model NodeRun {
+  id         String        @id @default(uuid())
+  runId      String
+  nodeId     String
+  nodeType   String
+  status     NodeRunStatus @default(PENDING)
+  inputJson  Json?
+  outputJson Json?
+  error      String?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  run        WorkflowRun   @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, nodeId])
+  @@index([runId])
+  @@map("node_runs")
+}
+
+model WorkspaceProviderCredential {
+  id              String   @id @default(uuid())
+  workspaceId     String
+  provider        String
+  encryptedApiKey String
+  keyHint         String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, provider])
+  @@map("workspace_provider_credentials")
+}
+
+model AppProviderCredential {
+  id              String   @id @default(uuid())
+  appId           String
+  provider        String
+  encryptedApiKey String
+  keyHint         String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  app App @relation(fields: [appId], references: [id], onDelete: Cascade)
+
+  @@unique([appId, provider])
+  @@map("app_provider_credentials")
+}
+
+// 一次发布冻住的图。发布后这份 JSON 不再改。
+model WorkflowVersion {
+  id          String   @id @default(uuid())
+  appId       String
+  version     Int      // 这个应用自己的发布序号：1、2、3…
+  graphJson   Json     // 发布当时从草稿复制过来的整图
+  publishedBy String   // 谁点的发布
+  createdAt   DateTime @default(now())
+
+  app App @relation("AppVersions", fields: [appId], references: [id], onDelete: Cascade)
+  publisher User @relation(fields: [publishedBy], references: [id], onDelete: Cascade)
+  publishedFor App? @relation("AppPublishedVersion") // 若它正是某应用的当前发布版，这里能反查到
+  runs WorkflowRun[] // 使用这一版发布图执行过的所有运行
+
+  @@unique([appId, version]) // 同一应用里版本号不能重复
+  @@index([appId, createdAt])
+  @@map("workflow_versions")
 }
