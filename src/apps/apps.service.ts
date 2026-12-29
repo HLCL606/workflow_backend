@@ -1,4 +1,12 @@
-import { Injectable } from '@nestjs/common';
+/**
+ * 应用、草稿、发布和运行的业务逻辑。AppsController 收到请求后调用这里的方法。
+ * 阅读运行链路时，重点看 createRun、createPublishedRun、finishRun、getRun、toRunResponse。
+ *
+ * 数据库里有两类运行记录：
+ * - WorkflowRun：一次完整的工作流运行，记录整次运行是等待、运行中、成功还是失败。
+ * - NodeRun：这次运行中的某一个节点，记录该节点的输入、输出、状态和错误。
+ */
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AppException } from '../common/errors/app.exception.js';
 import { ErrorCode } from '../common/errors/error-code.js';
@@ -18,9 +26,28 @@ import type {
   ListRunsQuery,
 } from './apps.schemas.js';
 import { executeGraph, type JsonObject } from './graph-executor.js';
+import { RunProgressWriter } from './run-progress-writer.js';
+
+/** 把后台运行中捕获的错误整理成日志文字。Prisma 错误可能带有写入的数据，所以只记录错误类型和错误码 */
+function describeRunError(error: unknown): string {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    return `${error.name} (${error.code})`; // 例如 P2025 表示要更新的记录不存在
+  }
+  if (error instanceof Prisma.PrismaClientValidationError) {
+    return error.name;
+  }
+  if (error instanceof Prisma.PrismaClientUnknownRequestError) {
+    return error.name;
+  }
+  if (error instanceof Error) {
+    return `${error.name}: ${error.message}`;
+  }
+  return String(error);
+}
 
 @Injectable()
 export class AppsService {
+  private readonly logger = new Logger(AppsService.name); // 日志会带上 AppsService，方便定位是哪个服务出错
   constructor(
     private readonly prisma: PrismaService,
     private readonly credentials: CredentialsService,
@@ -316,10 +343,17 @@ export class AppsService {
     };
   }
 
-  /** 创建一次运行：先写下 PENDING，马上返回 id，再在当前进程后台执行 */
+  /**
+   * 用户在画布上试运行时，由 AppsController.createRun 调用。
+   * userId：当前登录用户的 id。appId：要运行的应用 id。
+   * input：用户在试运行面板填写的内容，例如 { name: "阿良" }；没传时使用空对象 {}。
+   * 返回：刚创建的 PENDING 运行记录。浏览器从中取出 id，再查询后续进度。
+   */
   async createRun(userId: string, appId: string, input: JsonObject = {}) {
+    // 检查当前用户能否访问这个应用；没有权限会抛出错误，后面的代码不会执行
     await this.assertAppAccess(userId, appId);
 
+    // 读取这个应用当前保存的草稿；where 指定查询条件
     const draft = await this.prisma.workflowDraft.findUnique({
       where: { appId },
     });
@@ -328,7 +362,9 @@ export class AppsService {
       throw new AppException(404, ErrorCode.APP_NOT_FOUND, '应用草稿不存在');
     }
 
+    // 检查草稿 JSON 的字段格式，例如每个节点是否有 id、type、position
     const graph: Graph = graphSchema.parse(draft.graphJson);
+    // 再检查这张图能否运行，例如是否缺少开始节点、是否存在环
     const check = checkRunnableGraph(graph);
     if (!check.ok) {
       throw new AppException(400, ErrorCode.GRAPH_NOT_RUNNABLE, check.message);
@@ -338,20 +374,26 @@ export class AppsService {
     const run = await this.prisma.workflowRun.create({
       data: {
         appId,
-        triggeredBy: userId,
-        status: 'PENDING',
-        graphJson: graph as Prisma.InputJsonValue,
+        triggeredBy: userId, // 发起运行的用户
+        status: 'PENDING', // 已创建，后台还没开始执行
+        graphJson: graph as Prisma.InputJsonValue, // 保存此刻的画布副本；之后修改草稿不影响这次运行
       },
     });
 
-    // 不 await：HTTP 先返回。后台失败也要自己接住，避免变成未处理的 Promise 错误
+    // 启动后台执行，但这里没有 await，所以不会等整个工作流跑完才响应浏览器。
+    // void 表示调用方不使用这个 Promise 的结果；它不会取消后台执行。
+    // catch 接住后台意外抛出的错误，避免 Node 出现未处理的 Promise 错误。
     void this.finishRun(run.id, userId, graph, input).catch(() => undefined);
 
-    // 草稿试运行没有关联发布版本
+    // 第二个参数 [] 表示此时还没有节点记录。草稿试运行没有关联发布版本。
     return this.toRunResponse({ ...run, workflowVersion: null }, [], graph);
   }
 
-  /** 访问入口运行当前发布版本。空间成员填写输入，后端执行上次发布时冻结的图 */
+  /**
+   * 用户在访问入口运行应用时，由 AppsController.createPublishedRun 调用。
+   * 三个参数和 createRun 相同；区别是这里读取当前发布版本，而不是草稿。
+   * 创建运行记录后，同样交给 finishRun 在后台执行。
+   */
   async createPublishedRun(userId: string, appId: string, input: JsonObject = {}) {
     await this.assertAppAccess(userId, appId); // 只有这个应用所在空间的成员能运行
 
@@ -448,7 +490,11 @@ export class AppsService {
     };
   }
 
-  /** 查询某一次运行。只能看自己有权限的应用下的记录 */
+  /**
+   * 浏览器轮询进度、打开运行详情或刷新页面时，由 AppsController.getRun 调用。
+   * userId：当前登录用户；appId：应用 id；runId：要查询的那一次运行 id。
+   * 返回整次运行的状态，以及目前已经保存的各个节点记录。
+   */
   async getRun(userId: string, appId: string, runId: string) {
     await this.assertAppAccess(userId, appId);
 
@@ -464,13 +510,20 @@ export class AppsService {
       throw new AppException(404, ErrorCode.RUN_NOT_FOUND, '运行记录不存在');
     }
 
+    // 使用这次运行启动时保存的画布，找到当时的结束节点
     const graph: Graph = graphSchema.parse(run.graphJson);
     return this.toRunResponse(run, run.nodeRuns, graph);
   }
 
-  /** 后台执行：标成 RUNNING，跑图，再写下每个节点的结果 */
+  /**
+   * 用户启动试运行或运行已发布版本后，接口先返回运行 id，再由这里在后台执行。
+   * runId：这次运行记录的 id。userId：启动运行的用户 id，用来取模型密钥。
+   * graph：启动时保存下来的画布。input：用户这次填写的运行输入。
+   */
   private async finishRun(runId: string, userId: string, graph: Graph, input: JsonObject) {
     const startedAt = new Date();
+    // 每次运行单独创建一个写入器，不同运行之间的进度和定时器互不影响
+    const progressWriter = new RunProgressWriter(this.prisma, runId);
 
     try {
       // 标成 RUNNING
@@ -479,57 +532,62 @@ export class AppsService {
         data: { status: 'RUNNING', startedAt },
       });
 
-      // 执行图，得到每个节点的结果
+      // 把画布、用户输入和下面三个函数交给执行器。执行器本身不直接操作数据库。
+      // 这里要 await：等整张图执行成功或某个节点失败后，才继续更新整次运行的状态。
       const executed = await executeGraph(graph, input, {
-        getApiKey: (provider) => this.credentials.getPlainApiKey(userId, provider as 'deepseek'), // 取出当前空间的明文 Key
-        complete: (payload) => callDeepSeekChat(payload), // 按节点开关调用模型，返回最终回答和思维链
+        // 执行到 LLM 节点时，执行器传入该节点配置的供应商，例如 "deepseek"。
+        // CredentialsService 读取加密保存的 Key，解密后只返回给后端执行器。
+        getApiKey: (provider) => this.credentials.getPlainApiKey(userId, provider as 'deepseek'),
+        // payload 是执行器准备好的模型参数：Key、模型名、替换变量后的提示词、思考开关和进度回调。
+        complete: (payload) => callDeepSeekChat(payload),
+        // 执行器通知节点变化时会调用这个函数；event 是那个节点当前的状态和内容
+        onNodeEvent: (event) => progressWriter.handle(event),
       });
+      await progressWriter.finish(); // 确认节点进度都已写完，再结束整次运行
       const finishedAt = new Date();
+      // executed 是 executeGraph 返回的整张图执行结果；ok 为 false 表示有节点执行失败
       const status = executed.ok ? 'SUCCEEDED' : 'FAILED';
 
-      // 写下每个节点的结果
-      await this.prisma.$transaction(async (tx) => {
-        // 标成 RUNNING
-        await tx.workflowRun.update({
-          where: { id: runId },
-          data: {
-            status,
-            error: executed.error,
-            finishedAt,
-          },
-        });
-
-        if (executed.nodes.length > 0) {
-          // 写下每个节点的结果
-          await tx.nodeRun.createMany({
-            data: executed.nodes.map((node) => ({
-              runId,
-              nodeId: node.nodeId,
-              nodeType: node.nodeType,
-              status: node.status,
-              inputJson: node.input as Prisma.InputJsonValue,
-              outputJson: node.output === null ? undefined : (node.output as Prisma.InputJsonValue),
-              error: node.error,
-              startedAt,
-              finishedAt,
-            })),
-          });
-        }
-      });
-    } catch {
-      // 执行器或写库意外失败时，也要把这次运行标成 FAILED，避免一直停在 RUNNING
+      // 节点进度已经在运行过程中写进 NodeRun。这里只收口整次运行
       await this.prisma.workflowRun.update({
         where: { id: runId },
         data: {
-          status: 'FAILED',
-          error: '运行失败',
-          finishedAt: new Date(),
+          status,
+          error: executed.error,
+          finishedAt,
         },
       });
+    } catch (caught) {
+      // 服务端日志记录真实原因，页面上只显示通用的失败提示
+      this.logger.error(`工作流运行 ${runId} 意外失败：${describeRunError(caught)}`);
+
+      try {
+        await progressWriter.abort(); // 把还在运行的节点标成失败，并保留已生成的内容
+      } catch (cleanupError) {
+        this.logger.error(`工作流运行 ${runId} 收尾节点失败：${describeRunError(cleanupError)}`);
+      }
+
+      try {
+        // 执行器或写库意外失败时，也要把这次运行标成 FAILED，避免一直停在 RUNNING
+        await this.prisma.workflowRun.update({
+          where: { id: runId },
+          data: {
+            status: 'FAILED',
+            error: '运行失败',
+            finishedAt: new Date(),
+          },
+        });
+      } catch (updateError) {
+        this.logger.error(`工作流运行 ${runId} 标记失败时出错：${describeRunError(updateError)}`);
+      }
     }
   }
 
-  /** 把运行记录收成接口返回的形状 */
+  /**
+   * 把数据库记录整理成发给浏览器的数据。创建运行和查询运行都会调用它。
+   * run：WorkflowRun 整次运行记录。nodeRuns：这次运行的 NodeRun 节点记录。
+   * graph：这次运行启动时保存的画布。
+   */
   private toRunResponse(
     run: {
       id: string;
@@ -550,6 +608,7 @@ export class AppsService {
     }>,
     graph: Graph,
   ) {
+    // find 返回第一个符合条件的元素；先找画布上的结束节点，再找它对应的运行记录
     const endNode = graph.nodes.find((node) => node.type === 'end');
     const endRun = endNode ? nodeRuns.find((node) => node.nodeId === endNode.id) : undefined;
 
@@ -560,10 +619,13 @@ export class AppsService {
       source: run.workflowVersionId === null ? 'draft' : 'published', // 区分试运行和正式运行
       workflowVersionId: run.workflowVersionId,
       version: run.workflowVersion?.version ?? null, // 这次运行对应的发布版本号
+      // 整次运行的总输出只在成功后提供，内容取自结束节点。
+      // 运行中这里是 null；浏览器仍可从下面的 nodes 读取各个节点已经生成的内容。
       output:
         run.status === 'SUCCEEDED' ? ((endRun?.outputJson as JsonObject | undefined) ?? {}) : null,
       error: run.error,
       createdAt: run.createdAt.toISOString(),
+      // map 把每条数据库节点记录转换成浏览器使用的字段名，例如 inputJson → input
       nodes: nodeRuns.map((node) => ({
         nodeId: node.nodeId,
         nodeType: node.nodeType,

@@ -88,7 +88,9 @@ describe('executeGraph', () => {
   });
 
   it('缺少变量时这次运行失败', async () => {
-    const result = await executeGraph(graphWithTemplate('你好，{{start-1.name}}'), { query: '天气' });
+    const result = await executeGraph(graphWithTemplate('你好，{{start-1.name}}'), {
+      query: '天气',
+    });
 
     expect(result.ok).toBe(false);
     expect(result.output).toBeNull();
@@ -158,12 +160,15 @@ describe('executeGraph', () => {
     expect(result.ok).toBe(true);
     expect(result.output).toEqual({ text: '模型回复：请介绍 阿良' });
     expect(runtime.getApiKey).toHaveBeenCalledWith('deepseek');
-    expect(runtime.complete).toHaveBeenCalledWith({
-      apiKey: 'sk-test-deepseek-key',
-      model: 'deepseek-flash',
-      prompt: '请介绍 阿良',
-      thinking: false,
-    });
+    expect(runtime.complete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        apiKey: 'sk-test-deepseek-key',
+        model: 'deepseek-flash',
+        prompt: '请介绍 阿良',
+        thinking: false,
+        onProgress: expect.any(Function),
+      }),
+    );
     expect(result.nodes.find((item) => item.nodeType === 'llm')?.output).toEqual({
       text: '模型回复：请介绍 阿良',
       reasoning: null,
@@ -185,12 +190,15 @@ describe('executeGraph', () => {
     );
 
     expect(result.ok).toBe(true);
-    expect(runtime.complete).toHaveBeenCalledWith({
-      apiKey: 'sk-test-deepseek-key',
-      model: 'deepseek-flash',
-      prompt: '请介绍 阿良',
-      thinking: true,
-    });
+    expect(runtime.complete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        apiKey: 'sk-test-deepseek-key',
+        model: 'deepseek-flash',
+        prompt: '请介绍 阿良',
+        thinking: true,
+        onProgress: expect.any(Function),
+      }),
+    );
     expect(result.nodes.find((item) => item.nodeType === 'llm')?.output).toEqual({
       text: '模型回复：请介绍 阿良',
       reasoning: '思考：请介绍 阿良',
@@ -234,6 +242,47 @@ describe('executeGraph', () => {
     expect(result.error).toBe('请先在设置里配置 DeepSeek Key');
   });
 
+  it('LLM 生成过程中先交出进行中的输出，结束时再交出最终结果', async () => {
+    const events: Array<{ nodeId: string; status: string; output: unknown }> = [];
+    const runtime = fakeRuntime({
+      complete: vi.fn(async ({ prompt, onProgress }) => {
+        await onProgress?.({ text: '模型', reasoning: null });
+        await onProgress?.({ text: `模型回复：${prompt}`, reasoning: null });
+        return { text: `模型回复：${prompt}`, reasoning: null };
+      }),
+      onNodeEvent: (event) => {
+        events.push({ nodeId: event.nodeId, status: event.status, output: event.output });
+      },
+    });
+
+    const result = await executeGraph(
+      graphWithLlm({
+        title: 'LLM',
+        provider: 'deepseek',
+        model: 'deepseek-flash',
+        prompt: '请介绍 {{start-1.name}}',
+      }),
+      { name: '阿良' },
+      runtime,
+    );
+
+    expect(result.ok).toBe(true);
+    expect(events.filter((item) => item.nodeId === 'llm-1')).toEqual([
+      { nodeId: 'llm-1', status: 'RUNNING', output: null },
+      { nodeId: 'llm-1', status: 'RUNNING', output: { text: '模型', reasoning: null } },
+      {
+        nodeId: 'llm-1',
+        status: 'RUNNING',
+        output: { text: '模型回复：请介绍 阿良', reasoning: null },
+      },
+      {
+        nodeId: 'llm-1',
+        status: 'SUCCEEDED',
+        output: { text: '模型回复：请介绍 阿良', reasoning: null },
+      },
+    ]);
+  });
+
   it('没有注入运行环境时，带 LLM 的图不能跑', async () => {
     const result = await executeGraph(
       graphWithLlm({
@@ -246,5 +295,42 @@ describe('executeGraph', () => {
 
     expect(result.ok).toBe(false);
     expect(result.error).toBe('LLM 运行环境未准备好');
+  });
+});
+
+describe('executeGraph 失败时的进度', () => {
+  it('LLM 失败后返回已经生成的部分内容', async () => {
+    const runtime = fakeRuntime({
+      complete: vi.fn(async ({ onProgress }) => {
+        await onProgress?.({
+          text: '部分',
+          reasoning: '思考',
+          deltaText: '部分',
+          deltaReasoning: '思考',
+        });
+        throw new Error('连接中断');
+      }),
+      onNodeEvent: vi.fn(),
+    });
+    const result = await executeGraph(
+      graphWithLlm({
+        title: 'LLM',
+        provider: 'deepseek',
+        model: 'deepseek-flash',
+        prompt: '你好',
+        thinking: true,
+      }),
+      {},
+      runtime,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.nodes.at(-1)).toMatchObject({
+      status: 'FAILED',
+      output: { text: '部分', reasoning: '思考' },
+      error: '连接中断',
+    });
+    expect(runtime.onNodeEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ delta: { text: '部分', reasoning: '思考' } }),
+    );
   });
 });

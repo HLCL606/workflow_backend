@@ -1,8 +1,14 @@
+import { Logger } from '@nestjs/common';
 import { AppsService } from './apps.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CredentialsService } from '../credentials/credentials.service.js';
 import { AppException } from '../common/errors/app.exception.js';
 import { ErrorCode } from '../common/errors/error-code.js';
+import { callDeepSeekChat } from '../llm/deepseek.client.js';
+
+vi.mock('../llm/deepseek.client.js', () => ({
+  callDeepSeekChat: vi.fn(),
+}));
 
 const graphV1 = {
   nodes: [
@@ -104,7 +110,7 @@ describe('AppsService.createPublishedRun', () => {
   const prisma = {
     app: { findFirst: vi.fn() },
     workflowRun: { create: vi.fn(), update: vi.fn() },
-    nodeRun: { createMany: vi.fn() },
+    nodeRun: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
   };
   const credentials = {};
@@ -117,10 +123,14 @@ describe('AppsService.createPublishedRun', () => {
     prisma.app.findFirst.mockReset();
     prisma.workflowRun.create.mockReset();
     prisma.workflowRun.update.mockReset();
-    prisma.nodeRun.createMany.mockReset();
+    prisma.nodeRun.create.mockReset();
+    prisma.nodeRun.update.mockReset();
+    prisma.nodeRun.updateMany.mockReset();
     prisma.$transaction.mockReset();
     prisma.workflowRun.update.mockResolvedValue({});
-    prisma.nodeRun.createMany.mockResolvedValue({ count: 0 });
+    prisma.nodeRun.create.mockResolvedValue({});
+    prisma.nodeRun.update.mockResolvedValue({});
+    prisma.nodeRun.updateMany.mockResolvedValue({ count: 0 });
     prisma.$transaction.mockImplementation(async (fn: (tx: typeof prisma) => Promise<unknown>) =>
       fn(prisma),
     );
@@ -145,16 +155,14 @@ describe('AppsService.createPublishedRun', () => {
   });
 
   it('运行当前发布版本时记下版本号', async () => {
-    prisma.app.findFirst
-      .mockResolvedValueOnce({ id: 'app-1' })
-      .mockResolvedValueOnce({
-        publishedVersion: {
-          id: 'ver-1',
-          appId: 'app-1',
-          version: 1,
-          graphJson: graphV1,
-        },
-      });
+    prisma.app.findFirst.mockResolvedValueOnce({ id: 'app-1' }).mockResolvedValueOnce({
+      publishedVersion: {
+        id: 'ver-1',
+        appId: 'app-1',
+        version: 1,
+        graphJson: graphV1,
+      },
+    });
     prisma.workflowRun.create.mockResolvedValue({
       id: 'run-1',
       appId: 'app-1',
@@ -180,6 +188,13 @@ describe('AppsService.createPublishedRun', () => {
         }),
       }),
     );
+    await vi.waitFor(() => {
+      expect(prisma.workflowRun.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: 'SUCCEEDED' }),
+        }),
+      );
+    });
   });
 });
 
@@ -307,5 +322,343 @@ describe('AppsService.listRuns', () => {
       });
     }
     expect(prisma.workflowRun.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('AppsService.createRun progress', () => {
+  const llmGraph = {
+    nodes: [
+      {
+        id: 'start-1',
+        type: 'start',
+        position: { x: 80, y: 120 },
+        data: { title: '开始' },
+      },
+      {
+        id: 'llm-1',
+        type: 'llm',
+        position: { x: 240, y: 120 },
+        data: {
+          title: 'LLM',
+          provider: 'deepseek',
+          model: 'deepseek-flash',
+          prompt: '请介绍 {{start-1.name}}',
+          thinking: true,
+        },
+      },
+      {
+        id: 'end-1',
+        type: 'end',
+        position: { x: 420, y: 120 },
+        data: { title: '结束' },
+      },
+    ],
+    edges: [
+      { id: 'e1', source: 'start-1', target: 'llm-1' },
+      { id: 'e2', source: 'llm-1', target: 'end-1' },
+    ],
+    viewport: { x: 0, y: 0, zoom: 1 },
+  };
+
+  const prisma = {
+    app: { findFirst: vi.fn() },
+    workflowDraft: { findUnique: vi.fn() },
+    workflowRun: { create: vi.fn(), update: vi.fn(), findFirst: vi.fn() },
+    nodeRun: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), createMany: vi.fn() },
+  };
+  const credentials = { getPlainApiKey: vi.fn() };
+  const service = new AppsService(
+    prisma as unknown as PrismaService,
+    credentials as unknown as CredentialsService,
+  );
+
+  beforeEach(() => {
+    prisma.app.findFirst.mockReset();
+    prisma.workflowDraft.findUnique.mockReset();
+    prisma.workflowRun.create.mockReset();
+    prisma.workflowRun.update.mockReset();
+    prisma.workflowRun.findFirst.mockReset();
+    prisma.nodeRun.create.mockReset();
+    prisma.nodeRun.update.mockReset();
+    prisma.nodeRun.updateMany.mockReset();
+    prisma.nodeRun.createMany.mockReset();
+    credentials.getPlainApiKey.mockReset();
+    vi.mocked(callDeepSeekChat).mockReset();
+  });
+
+  function setupRun() {
+    const nodeRows = new Map<string, Record<string, unknown>>();
+    const state = { runStatus: 'PENDING' };
+
+    prisma.app.findFirst.mockResolvedValue({ id: 'app-1' });
+    prisma.workflowDraft.findUnique.mockResolvedValue({ graphJson: llmGraph });
+    prisma.workflowRun.create.mockResolvedValue({
+      id: 'run-1',
+      appId: 'app-1',
+      status: 'PENDING',
+      error: null,
+      createdAt: new Date('2026-12-28T05:30:00.000Z'),
+      workflowVersionId: null,
+    });
+    prisma.workflowRun.update.mockImplementation(async ({ data }: { data: { status: string } }) => {
+      state.runStatus = data.status;
+      return {};
+    });
+
+    const apply = (nodeId: string, data: Record<string, unknown>) => {
+      const previous = nodeRows.get(nodeId);
+      if (!previous) throw new Error('节点记录不存在');
+      const defined = Object.fromEntries(
+        Object.entries(data).filter(([, value]) => value !== undefined),
+      );
+      nodeRows.set(nodeId, { ...previous, ...defined });
+    };
+
+    prisma.nodeRun.create.mockImplementation(
+      async ({ data }: { data: Record<string, unknown> }) => {
+        const nodeId = String(data.nodeId);
+        if (nodeRows.has(nodeId)) throw new Error('重复创建节点记录');
+        nodeRows.set(nodeId, { ...data });
+        return {};
+      },
+    );
+    prisma.nodeRun.update.mockImplementation(
+      async ({
+        where,
+        data,
+      }: {
+        where: { runId_nodeId: { runId: string; nodeId: string } };
+        data: Record<string, unknown>;
+      }) => {
+        apply(where.runId_nodeId.nodeId, data);
+        return {};
+      },
+    );
+    prisma.nodeRun.updateMany.mockImplementation(
+      async ({
+        where,
+        data,
+      }: {
+        where: { nodeId: string; status: string };
+        data: Record<string, unknown>;
+      }) => {
+        const row = nodeRows.get(where.nodeId);
+        if (!row || row.status !== where.status) return { count: 0 };
+        apply(where.nodeId, data);
+        return { count: 1 };
+      },
+    );
+    prisma.nodeRun.createMany.mockResolvedValue({ count: 0 });
+    prisma.workflowRun.findFirst.mockImplementation(async () => ({
+      id: 'run-1',
+      appId: 'app-1',
+      status: state.runStatus,
+      error: null,
+      createdAt: new Date('2026-12-28T05:30:00.000Z'),
+      workflowVersionId: null,
+      workflowVersion: null,
+      graphJson: llmGraph,
+      nodeRuns: [...nodeRows.values()].map((row) => ({
+        nodeId: row.nodeId,
+        nodeType: row.nodeType,
+        status: row.status,
+        inputJson: row.inputJson,
+        outputJson: row.outputJson ?? null,
+        error: row.error ?? null,
+      })),
+    }));
+    credentials.getPlainApiKey.mockResolvedValue('sk-test-deepseek-key');
+    return { nodeRows, state };
+  }
+
+  const progress = (text: string) => ({
+    text,
+    reasoning: '先想',
+    deltaText: text,
+    deltaReasoning: '',
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('模型还在生成时，查询能看到节点的进行中输出', async () => {
+    let releaseModel!: () => void;
+    const modelGate = new Promise<void>((resolve) => {
+      releaseModel = resolve;
+    });
+    const { nodeRows, state } = setupRun();
+    vi.mocked(callDeepSeekChat).mockImplementation(async ({ onProgress }) => {
+      await onProgress?.(progress('正在'));
+      await modelGate;
+      await onProgress?.(progress('完成'));
+      return { text: '完成', reasoning: '先想' };
+    });
+
+    await expect(service.createRun('user-1', 'app-1', { name: '阿良' })).resolves.toMatchObject({
+      id: 'run-1',
+      status: 'PENDING',
+    });
+
+    await vi.waitFor(() => {
+      expect(nodeRows.get('llm-1')).toMatchObject({
+        status: 'RUNNING',
+        outputJson: { text: '正在', reasoning: '先想' },
+      });
+    });
+
+    await expect(service.getRun('user-1', 'app-1', 'run-1')).resolves.toMatchObject({
+      status: 'RUNNING',
+      output: null,
+      nodes: expect.arrayContaining([
+        expect.objectContaining({
+          nodeId: 'llm-1',
+          status: 'RUNNING',
+          output: { text: '正在', reasoning: '先想' },
+        }),
+      ]),
+    });
+
+    releaseModel();
+
+    await vi.waitFor(() => {
+      expect(state.runStatus).toBe('SUCCEEDED');
+    });
+    expect(prisma.nodeRun.createMany).not.toHaveBeenCalled();
+    expect(prisma.nodeRun.create).toHaveBeenCalledTimes(3);
+    expect(nodeRows.get('llm-1')).toMatchObject({
+      status: 'SUCCEEDED',
+      outputJson: { text: '完成', reasoning: '先想' },
+    });
+    for (const [args] of prisma.nodeRun.update.mock.calls) {
+      expect(args.data).not.toHaveProperty('inputJson');
+    }
+  });
+
+  it('连续进度合并保存，模型暂停时也会补存最新内容', async () => {
+    vi.useFakeTimers();
+    const { nodeRows, state } = setupRun();
+    let releaseModel!: () => void;
+    const modelGate = new Promise<void>((resolve) => {
+      releaseModel = resolve;
+    });
+    vi.mocked(callDeepSeekChat).mockImplementation(async ({ onProgress }) => {
+      await onProgress?.(progress('一'));
+      await onProgress?.(progress('一二'));
+      await onProgress?.(progress('一二三'));
+      await modelGate;
+      await onProgress?.(progress('一二三四'));
+      return { text: '一二三四', reasoning: '先想' };
+    });
+
+    await service.createRun('user-1', 'app-1', { name: '阿良' });
+    await vi.advanceTimersByTimeAsync(0);
+
+    const llmUpdates = () =>
+      prisma.nodeRun.update.mock.calls.filter(
+        ([args]) => args.where.runId_nodeId.nodeId === 'llm-1',
+      );
+    expect(llmUpdates()).toHaveLength(1);
+    expect(nodeRows.get('llm-1')?.outputJson).toEqual({ text: '一', reasoning: '先想' });
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(llmUpdates()).toHaveLength(2);
+    expect(nodeRows.get('llm-1')?.outputJson).toEqual({ text: '一二三', reasoning: '先想' });
+
+    releaseModel();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.runStatus).toBe('SUCCEEDED');
+    expect(nodeRows.get('llm-1')).toMatchObject({
+      status: 'SUCCEEDED',
+      outputJson: { text: '一二三四', reasoning: '先想' },
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('模型中途失败时保存尚未写入的最新部分内容', async () => {
+    const { nodeRows, state } = setupRun();
+    vi.mocked(callDeepSeekChat).mockImplementation(async ({ onProgress }) => {
+      await onProgress?.(progress('一'));
+      await onProgress?.(progress('一二'));
+      throw new Error('DeepSeek 连接提前结束，回答不完整');
+    });
+
+    await service.createRun('user-1', 'app-1', { name: '阿良' });
+    await vi.waitFor(() => expect(state.runStatus).toBe('FAILED'));
+
+    expect(nodeRows.get('llm-1')).toMatchObject({
+      status: 'FAILED',
+      outputJson: { text: '一二', reasoning: '先想' },
+      error: 'DeepSeek 连接提前结束，回答不完整',
+    });
+    expect(nodeRows.has('end-1')).toBe(false);
+  });
+
+  it('保存成功结果失败时记录日志，并收尾未完成的节点', async () => {
+    const { nodeRows, state } = setupRun();
+    const log = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const original = prisma.nodeRun.update.getMockImplementation()!;
+    prisma.nodeRun.update.mockImplementation(async (args) => {
+      if (args.where.runId_nodeId.nodeId === 'llm-1' && args.data.status === 'SUCCEEDED') {
+        throw new Error('数据库暂时不可用');
+      }
+      return original(args);
+    });
+    vi.mocked(callDeepSeekChat).mockResolvedValue({ text: '完整回答', reasoning: null });
+
+    await service.createRun('user-1', 'app-1', { name: '阿良' });
+    await vi.waitFor(() => expect(state.runStatus).toBe('FAILED'));
+
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('数据库暂时不可用'));
+    expect(
+      prisma.nodeRun.update.mock.calls.filter(
+        ([args]) => args.where.runId_nodeId.nodeId === 'llm-1',
+      ),
+    ).toHaveLength(1);
+    expect(nodeRows.get('llm-1')).toMatchObject({
+      status: 'FAILED',
+      outputJson: { text: '完整回答', reasoning: null },
+    });
+    expect(nodeRows.get('start-1')?.status).toBe('SUCCEEDED');
+  });
+
+  it('定时保存中间进度失败时，整次运行失败', async () => {
+    vi.useFakeTimers();
+    const { nodeRows, state } = setupRun();
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const original = prisma.nodeRun.update.getMockImplementation()!;
+    let failNext = false;
+    prisma.nodeRun.update.mockImplementation(async (args) => {
+      if (failNext) {
+        failNext = false;
+        throw new Error('定时保存失败');
+      }
+      return original(args);
+    });
+    let releaseModel!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseModel = resolve;
+    });
+    vi.mocked(callDeepSeekChat).mockImplementation(async ({ onProgress }) => {
+      await onProgress?.(progress('一'));
+      await onProgress?.(progress('一二'));
+      failNext = true;
+      await gate;
+      await onProgress?.(progress('一二三'));
+      return { text: '一二三', reasoning: '先想' };
+    });
+
+    await service.createRun('user-1', 'app-1', { name: '阿良' });
+    await vi.advanceTimersByTimeAsync(1000);
+    releaseModel();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(state.runStatus).toBe('FAILED');
+    expect(nodeRows.get('llm-1')).toMatchObject({
+      status: 'FAILED',
+      outputJson: { text: '一二三', reasoning: '先想' },
+    });
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
